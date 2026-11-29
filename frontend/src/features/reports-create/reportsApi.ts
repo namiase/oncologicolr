@@ -6,23 +6,35 @@ import { downloadBlob, fileNameFromDisposition } from '@/lib/download'
 import { getErrorMessage } from '@/lib/errors'
 import type { PagedResult } from '@/types/api'
 
-/** Teléfono guardado: código de área + número (y parentesco en los de familiares). */
+/** Teléfono guardado: código de área + número. */
 export interface SocialReportPhone {
   areaCodeId: string
   /** Código de área, p. ej. "0414". */
   areaCode: string
   number: string
-  kinshipId: string | null
-  kinship: string | null
 }
 
-/** Teléfono a guardar: código de la tabla maestra o uno nuevo escrito en "Otro" (lo mismo el parentesco). */
+/** Teléfono a guardar: código de la tabla maestra o uno nuevo escrito en "Otro". */
 export interface SocialReportPhoneInput {
   areaCodeId: string | null
   areaCodeOther: string | null
   number: string
+}
+
+/** Familiar o conocido guardado: apellidos y nombres, parentesco y sus teléfonos. */
+export interface SocialReportContact {
+  fullName: string | null
+  kinshipId: string | null
+  kinship: string | null
+  phones: SocialReportPhone[]
+}
+
+/** Familiar a guardar: el parentesco de la tabla maestra o uno nuevo escrito en "Otros". */
+export interface SocialReportContactInput {
+  fullName: string | null
   kinshipId: string | null
   kinshipOther: string | null
+  phones: SocialReportPhoneInput[]
 }
 
 /** Informe completo tal como lo devuelve la API (para editarlo). */
@@ -39,39 +51,32 @@ export interface SocialReport {
   birthPlace: string | null
   birthCountryId: string | null
   birthStateId: string | null
-  birthMunicipalityId: string | null
   birthDate: string | null
   genderId: string | null
-  raceId: string | null
   maritalStatusId: string | null
   educationLevelId: string | null
   professionId: string | null
   occupationId: string | null
   homeAddress: string | null
+  /** Localidad donde vive (ciudad o sector): va en la relación diaria de casos. */
+  locality: string | null
   phones: SocialReportPhone[]
   hasIvss: boolean | null
-  hasIpasme: boolean | null
-  insurancePolicy: string | null
   otherSocialSecurity: string | null
-  referredBy: string | null
   workplace: string | null
   workAddress: string | null
   workPhones: SocialReportPhone[]
   workSchedule: string | null
-  isPediatric: boolean
-  guardianFullName: string | null
-  guardianIdentityCard: string | null
-  guardianKinshipId: string | null
   contactAddress: string | null
-  contactFullName: string | null
-  contactPhones: SocialReportPhone[]
-  medicalSocialArea: string | null
-  psychosocialArea: string | null
+  contacts: SocialReportContact[]
   socioeconomicArea: string | null
   physicalEnvironmentArea: string | null
-  clinicalDiagnosis: string | null
+  psychosocialArea: string | null
+  medicalSocialArea: string | null
   referralServices: string | null
   observations: string | null
+  /** P (pobreza), PE (pobreza extrema) o NA (no aplica); null en informes anteriores a este dato. */
+  conditionType: 'P' | 'PE' | 'NA' | null
   /** Trabajadora vinculada al usuario que creó el informe (puede faltar si lo creó un administrador). */
   socialWorkerId: string | null
   socialWorkerName: string | null
@@ -93,18 +98,16 @@ export type SocialReportPayload = Omit<
   | 'updatedBy'
   | 'phones'
   | 'workPhones'
-  | 'contactPhones'
+  | 'contacts'
 > & {
   religionOther: string | null
-  raceOther: string | null
   maritalStatusOther: string | null
   educationLevelOther: string | null
   professionOther: string | null
   occupationOther: string | null
-  guardianKinshipOther: string | null
   phones: SocialReportPhoneInput[]
   workPhones: SocialReportPhoneInput[]
-  contactPhones: SocialReportPhoneInput[]
+  contacts: SocialReportContactInput[]
 }
 
 export interface SocialReportListItem {
@@ -134,10 +137,28 @@ export interface SocialReportContext {
   canChooseSocialWorker: boolean
 }
 
+/** Una vez que se guardó el informe: cuándo, quién y qué campos cambió. */
+export interface SocialReportChange {
+  id: string
+  /** Fecha y hora (UTC, ISO). */
+  at: string
+  action: 'created' | 'updated'
+  username: string
+  userFullName: string
+  /** Vacío: guardó sin cambios. null: guardado anterior al historial (no se sabe qué cambió). */
+  changedFields: string[] | null
+}
+
 export interface ReportListParams {
   search: string
   page: number
   pageSize: number
+  /** Rango de fecha de ingreso (aaaa-mm-dd); vacío = sin límite. */
+  admissionFrom?: string
+  admissionTo?: string
+  /** Fecha de creación: desde este instante (incluido) y antes de este otro (ISO, el inicio del día en la hora local). */
+  createdFrom?: string
+  createdTo?: string
 }
 
 const BASE = '/social-reports'
@@ -147,6 +168,7 @@ export const reportsApi = {
   get: async (id: string) => (await api.get<SocialReport>(`${BASE}/${id}`)).data,
   create: async (payload: SocialReportPayload) => (await api.post<SocialReport>(BASE, payload)).data,
   update: async (id: string, payload: SocialReportPayload) => (await api.put<SocialReport>(`${BASE}/${id}`, payload)).data,
+  history: async (id: string) => (await api.get<SocialReportChange[]>(`${BASE}/${id}/history`)).data,
 
   /**
    * Descarga el PDF (2 hojas Carta) con el nombre que propone la API. signerId: otra trabajadora
@@ -199,10 +221,26 @@ export function useReportList(params: ReportListParams) {
     queryFn: async ({ signal }) =>
       (
         await api.get<PagedResult<SocialReportListItem>>(BASE, {
-          params: { ...params, search: params.search || undefined },
+          params: {
+            ...params,
+            search: params.search || undefined,
+            admissionFrom: params.admissionFrom || undefined,
+            admissionTo: params.admissionTo || undefined,
+            createdFrom: params.createdFrom || undefined,
+            createdTo: params.createdTo || undefined,
+          },
           signal,
         })
       ).data,
     placeholderData: keepPreviousData,
+  })
+}
+
+/** Historial de guardados de un informe (se pide al abrir la ventana de historial). */
+export function useReportHistory(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['social-reports', 'history', id],
+    queryFn: () => reportsApi.history(id),
+    enabled,
   })
 }

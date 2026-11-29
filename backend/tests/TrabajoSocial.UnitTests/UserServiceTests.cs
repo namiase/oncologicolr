@@ -67,13 +67,40 @@ public sealed class UserServiceTests
         Assert.Equal("mlopez", user.Username);
         Assert.Equal(RoleNames.SocialWorker, user.RoleName);
         var login = await Login(host, "mlopez", Password);
-        Assert.Equal([MenuCodes.Home, MenuCodes.CreateReport, MenuCodes.Reports], login.User.Menus.Select(m => m.Code));
+        Assert.Equal([MenuCodes.Home, MenuCodes.PreliminaryInterview, MenuCodes.ReportsGroup], login.User.Menus.Select(m => m.Code));
+        // La trabajadora social consulta y crea entrevistas, y ve los dos reportes.
+        Assert.Equal([MenuCodes.ConsultReports, MenuCodes.CreateReport],
+            login.User.Menus.Single(m => m.Code == MenuCodes.PreliminaryInterview).Children.Select(c => c.Code));
+        Assert.Equal([MenuCodes.Reports, MenuCodes.DailyCases],
+            login.User.Menus.Single(m => m.Code == MenuCodes.ReportsGroup).Children.Select(c => c.Code));
 
         await host.RunAsync(async sp =>
         {
             var stored = await sp.GetRequiredService<AppDbContext>().Users.SingleAsync(u => u.Username == "mlopez");
             Assert.NotEqual(Password, stored.PasswordHash);
         });
+    }
+
+    [Fact]
+    public async Task Full_name_is_saved_with_a_capital_letter_in_each_word()
+    {
+        await using var host = await TestHost.CreateAsync();
+        var roleId = await RoleId(host, RoleNames.SocialWorker);
+
+        var created = await host.RunAsync(sp => sp.GetRequiredService<IUserService>().CreateAsync(new UserCreateDto
+        {
+            Username = "fcastros",
+            FullName = " fernando enrique castros manuel ",
+            RoleId = roleId,
+            StatusId = StatusIds.Active,
+            Password = Password
+        }));
+        Assert.Equal("Fernando Enrique Castros Manuel", created.FullName);
+
+        var update = ToUpdate(created);
+        update.FullName = "juan de la cruz";
+        var updated = await host.RunAsync(sp => sp.GetRequiredService<IUserService>().UpdateAsync(created.Id, update));
+        Assert.Equal("Juan de la Cruz", updated.FullName);
     }
 
     [Fact]
@@ -195,7 +222,7 @@ public sealed class UserServiceTests
         host.CurrentUser.UserId = boss.Id;
 
         var rename = ToUpdate(admin);
-        rename.FullName = "Otro nombre";
+        rename.FullName = "Otro Nombre";
         Func<IUserService, Task>[] attempts =
         [
             s => s.UpdateAsync(adminId, rename),
@@ -213,7 +240,7 @@ public sealed class UserServiceTests
         // Él mismo sí puede corregir su nombre y correo (no su perfil ni su estatus).
         host.CurrentUser.UserId = adminId;
         var saved = await host.RunAsync(sp => sp.GetRequiredService<IUserService>().UpdateAsync(adminId, rename));
-        Assert.Equal("Otro nombre", saved.FullName);
+        Assert.Equal("Otro Nombre", saved.FullName);
         Assert.True(saved.IsSuperAdmin);
     }
 

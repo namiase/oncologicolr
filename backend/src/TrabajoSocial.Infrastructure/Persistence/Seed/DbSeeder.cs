@@ -80,17 +80,25 @@ public sealed class DbSeeder(
         var definitions = new (string Code, string Title, string? Path, string Icon, int Order, string? Parent)[]
         {
             (MenuCodes.Home, "Inicio", "/inicio", "house", 1, null),
-            (MenuCodes.CreateReport, "Crear informe", "/informes/nuevo", "file-plus", 2, null),
+            // "Entrevista preliminar" se despliega en el menú: Consultar (informes registrados) y Crear.
+            (MenuCodes.PreliminaryInterview, "Entrevista preliminar", null, "clipboard-list", 2, null),
+            (MenuCodes.ConsultReports, "Consultar", "/informes", "search", 1, MenuCodes.PreliminaryInterview),
+            (MenuCodes.CreateReport, "Crear", "/informes/nuevo", "file-plus", 2, MenuCodes.PreliminaryInterview),
             (MenuCodes.Configuration, "Configuración", null, "settings", 3, null),
             (MenuCodes.MasterTables, "Tablas maestras", "/configuracion/tablas-maestras", "database", 1, MenuCodes.Configuration),
             (MenuCodes.SocialWorkers, "Trabajadoras sociales", "/configuracion/trabajadoras-sociales", "users", 2, MenuCodes.Configuration),
             (MenuCodes.Users, "Usuarios", "/configuracion/usuarios", "user-cog", 3, MenuCodes.Configuration),
             (MenuCodes.CompanySettings, "Empresa y logo", "/configuracion/empresa", "building-2", 4, MenuCodes.Configuration),
-            (MenuCodes.Reports, "Reportes", "/reportes", "chart-column", 4, null)
+            // "Reportes" se despliega en sus reportes. "Relación por vulnerabilidad" (la hoja de
+            // admisiones por género y edad) conserva el código REPORTS y con él los permisos que ya tenían los perfiles.
+            (MenuCodes.ReportsGroup, "Reportes", null, "chart-column", 4, null),
+            (MenuCodes.Reports, "Relación por vulnerabilidad", "/reportes", "chart-pie", 1, MenuCodes.ReportsGroup),
+            (MenuCodes.DailyCases, "Relación diaria Admisión", "/reportes/relacion-diaria", "list-checks", 2, MenuCodes.ReportsGroup)
         };
 
         // Los menús son del sistema (no se editan desde la aplicación): se crean los que faltan
-        // y los existentes se alinean con esta definición (título, ruta, icono y orden).
+        // y los existentes se alinean con esta definición (título, ruta, icono, orden y menú padre;
+        // p. ej. "Crear informe" pasó a ser "Crear" dentro de "Entrevista preliminar").
         var menus = await db.Menus.ToDictionaryAsync(m => m.Code, ct);
         foreach (var d in definitions)
         {
@@ -100,6 +108,7 @@ public sealed class DbSeeder(
                 existing.Path = d.Path;
                 existing.Icon = d.Icon;
                 existing.SortOrder = d.Order;
+                existing.Parent = d.Parent is null ? null : menus[d.Parent];
                 continue;
             }
 
@@ -128,10 +137,14 @@ public sealed class DbSeeder(
         // Administrador: todo.
         grants.AddRange(menus.Keys.Select(code => (RoleNames.Administrator, code, true, true, true)));
 
-        // Trabajadora Social: inicio, crear informe y reportes.
+        // Trabajadora Social: inicio, entrevista preliminar (consultar y crear/editar) y reportes.
         grants.Add((RoleNames.SocialWorker, MenuCodes.Home, false, false, false));
+        grants.Add((RoleNames.SocialWorker, MenuCodes.PreliminaryInterview, false, false, false));
+        grants.Add((RoleNames.SocialWorker, MenuCodes.ConsultReports, false, false, false));
         grants.Add((RoleNames.SocialWorker, MenuCodes.CreateReport, true, true, false));
+        grants.Add((RoleNames.SocialWorker, MenuCodes.ReportsGroup, false, false, false));
         grants.Add((RoleNames.SocialWorker, MenuCodes.Reports, false, false, false));
+        grants.Add((RoleNames.SocialWorker, MenuCodes.DailyCases, false, false, false));
 
         var existing = await db.RoleMenus.Select(rm => new { rm.RoleId, rm.MenuId }).ToListAsync(ct);
         foreach (var g in grants)
@@ -201,7 +214,11 @@ public sealed class DbSeeder(
     {
         if (!await db.CompanySettings.AnyAsync(ct))
         {
-            db.CompanySettings.Add(new CompanySetting { CompanyName = seed.CompanyName });
+            db.CompanySettings.Add(new CompanySetting
+            {
+                CompanyName = seed.CompanyName,
+                ReportInstitutionName = seed.ReportInstitutionName
+            });
             await db.SaveChangesAsync(ct);
         }
     }

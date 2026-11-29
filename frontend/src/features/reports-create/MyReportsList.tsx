@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
-import { FileDown, FileText, Pencil, Search } from 'lucide-react'
+import { Eye, FileDown, FileText, Pencil, Search, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { Card, EmptyState } from '@/components/ui/Feedback'
+import { Field } from '@/components/ui/Field'
 import { Input } from '@/components/ui/Input'
 import { Pagination } from '@/components/ui/Pagination'
 import { cn } from '@/lib/cn'
@@ -15,56 +16,152 @@ const formatDate = (iso: string) => {
   return `${d}/${m}/${y}`
 }
 
+/** La API manda las fechas de creación en UTC (a veces sin la "Z"): se leen como UTC. */
+const parseUtc = (value: string) => new Date(/[zZ]$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`)
+
+/** "29/11/2026" en la hora del equipo. */
+const formatCreated = (value: string) =>
+  parseUtc(value).toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit', year: 'numeric' })
+
+/** Inicio del día aaaa-mm-dd (más `days` días) en la hora del equipo, como instante ISO para la API. */
+const dayStart = (value: string, days = 0) => {
+  const [y, m, d] = value.split('-').map(Number) as [number, number, number]
+  return new Date(y, m - 1, d + days).toISOString()
+}
+
 interface MyReportsListProps {
   canUpdate: boolean
-  /** Administrador: ve los informes de todas las trabajadoras. */
+  /** Administrador: ve los informes de todas las trabajadoras (y la columna de quién firma). */
   showAll: boolean
 }
 
-/** Informes guardados: volver a descargar el PDF o abrirlos para corregirlos. */
+/**
+ * Informes registrados: búsqueda al escribir, rangos de fecha de ingreso y de creación (vacío =
+ * todos), paginación y, por fila, ver el informe en el sistema, descargar el PDF o editarlo.
+ */
 export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
   const navigate = useNavigate()
   const [search, setSearch] = useState('')
+  const [admissionFrom, setAdmissionFrom] = useState('')
+  const [admissionTo, setAdmissionTo] = useState('')
+  const [createdFrom, setCreatedFrom] = useState('')
+  const [createdTo, setCreatedTo] = useState('')
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(10)
   const debouncedSearch = useDebouncedValue(search.trim(), 350)
-  const list = useReportList({ search: debouncedSearch, page, pageSize })
+  const invalidAdmission = Boolean(admissionFrom && admissionTo && admissionTo < admissionFrom)
+  const invalidCreated = Boolean(createdFrom && createdTo && createdTo < createdFrom)
+  const list = useReportList({
+    search: debouncedSearch,
+    page,
+    pageSize,
+    admissionFrom,
+    // Rango al revés: no se filtra por la fecha final hasta corregirla.
+    admissionTo: invalidAdmission ? '' : admissionTo,
+    createdFrom: createdFrom ? dayStart(createdFrom) : '',
+    // Hasta el final del día elegido: el inicio del día siguiente (no incluido).
+    createdTo: createdTo && !invalidCreated ? dayStart(createdTo, 1) : '',
+  })
   const pdf = useReportDownload()
 
   const items = list.data?.items ?? []
   const empty = !list.isPending && items.length === 0
+  const anyFilter = Boolean(search || admissionFrom || admissionTo || createdFrom || createdTo)
+  const filtered = Boolean(debouncedSearch || admissionFrom || admissionTo || createdFrom || createdTo)
+
+  const onFilter = (apply: () => void) => {
+    apply()
+    setPage(1)
+  }
+  const clearFilters = () =>
+    onFilter(() => {
+      setSearch('')
+      setAdmissionFrom('')
+      setAdmissionTo('')
+      setCreatedFrom('')
+      setCreatedTo('')
+    })
+
+  const headers = ['Historia', 'Paciente', 'Cédula', 'Ingreso', 'Creado', ...(showAll ? ['Trabajadora social'] : [])]
 
   return (
     <Card>
-      <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="text-base font-bold text-slate-900">{showAll ? 'Informes registrados' : 'Mis informes'}</h2>
-          <p className="text-sm text-slate-500">
-            {showAll ? 'Todos los informes del sistema.' : 'Los informes que usted elaboró o firma.'}
-          </p>
-        </div>
-        <div className="relative sm:w-80">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+      <div className="grid gap-3 border-b border-slate-200 p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[minmax(0,1fr)_9.5rem_9.5rem_9.5rem_9.5rem_auto] xl:items-start">
+        <Field id="reports-search" label="Buscar" className="sm:col-span-2 lg:col-span-4 xl:col-span-1">
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+            <Input
+              id="reports-search"
+              type="search"
+              value={search}
+              onChange={(e) => onFilter(() => setSearch(e.target.value))}
+              placeholder="Historia, nombre o cédula…"
+              className="pl-9"
+            />
+          </div>
+        </Field>
+        <Field id="reports-from" label="Ingreso desde">
           <Input
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value)
-              setPage(1)
-            }}
-            placeholder="Buscar por historia, nombre o cédula…"
-            aria-label="Buscar informes"
-            className="pl-9"
+            id="reports-from"
+            type="date"
+            value={admissionFrom}
+            max={admissionTo || undefined}
+            onChange={(e) => onFilter(() => setAdmissionFrom(e.target.value))}
           />
-        </div>
+        </Field>
+        <Field id="reports-to" label="Ingreso hasta" error={invalidAdmission ? 'Debe ser igual o posterior a la fecha inicial.' : undefined}>
+          <Input
+            id="reports-to"
+            type="date"
+            value={admissionTo}
+            min={admissionFrom || undefined}
+            invalid={invalidAdmission}
+            aria-describedby={invalidAdmission ? 'reports-to-error' : undefined}
+            onChange={(e) => onFilter(() => setAdmissionTo(e.target.value))}
+          />
+        </Field>
+        <Field id="reports-created-from" label="Creado desde">
+          <Input
+            id="reports-created-from"
+            type="date"
+            value={createdFrom}
+            max={createdTo || undefined}
+            onChange={(e) => onFilter(() => setCreatedFrom(e.target.value))}
+          />
+        </Field>
+        <Field
+          id="reports-created-to"
+          label="Creado hasta"
+          error={invalidCreated ? 'Debe ser igual o posterior a la fecha inicial.' : undefined}
+        >
+          <Input
+            id="reports-created-to"
+            type="date"
+            value={createdTo}
+            min={createdFrom || undefined}
+            invalid={invalidCreated}
+            aria-describedby={invalidCreated ? 'reports-created-to-error' : undefined}
+            onChange={(e) => onFilter(() => setCreatedTo(e.target.value))}
+          />
+        </Field>
+        {/* Alineado con las cajas (debajo de la altura de las etiquetas), aunque una muestre un error debajo. */}
+        <Button
+          variant="ghost"
+          className="justify-self-start sm:col-span-2 lg:col-span-4 xl:col-span-1 xl:mt-6.5"
+          icon={<X className="size-4" />}
+          onClick={clearFilters}
+          disabled={!anyFilter}
+        >
+          Limpiar
+        </Button>
       </div>
 
       {empty ? (
         <EmptyState
           icon={FileText}
-          title={debouncedSearch ? 'Sin resultados' : 'Aún no hay informes'}
+          title={filtered ? 'Sin resultados' : 'Aún no hay informes'}
           description={
-            debouncedSearch ? 'Ningún informe coincide con la búsqueda.' : 'Los informes que guarde aparecerán aquí.'
+            filtered ? 'Ningún informe coincide con la búsqueda o las fechas.' : 'Los informes que guarde aparecerán aquí.'
           }
         />
       ) : (
@@ -72,7 +169,7 @@ export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
           <table className={cn('min-w-full divide-y divide-slate-200 text-sm', list.isPlaceholderData && 'opacity-60')}>
             <thead className="bg-slate-50">
               <tr>
-                {['Historia', 'Paciente', 'Cédula', 'Ingreso', ...(showAll ? ['Trabajadora social'] : [])].map((header, index) => (
+                {headers.map((header, index) => (
                   <th
                     key={header}
                     scope="col"
@@ -93,7 +190,7 @@ export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
               {list.isPending
                 ? Array.from({ length: 4 }, (_, row) => (
                     <tr key={row}>
-                      <td colSpan={showAll ? 6 : 5} className="px-4 py-3.5">
+                      <td colSpan={headers.length + 1} className="px-4 py-3.5">
                         <div className="h-4 w-full max-w-md animate-pulse rounded bg-slate-100" />
                       </td>
                     </tr>
@@ -104,7 +201,7 @@ export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
                       <td className="px-4 py-3 text-slate-700">
                         <p className="font-medium text-slate-900">{report.patientName}</p>
                         <p className="mt-0.5 text-xs text-slate-500 md:hidden">
-                          {[report.identityCard, formatDate(report.admissionDate)].filter(Boolean).join(' · ')}
+                          {[report.identityCard, `Ingreso ${formatDate(report.admissionDate)}`].filter(Boolean).join(' · ')}
                         </p>
                       </td>
                       <td className="hidden px-4 py-3 whitespace-nowrap text-slate-700 tabular-nums md:table-cell">
@@ -113,6 +210,9 @@ export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
                       <td className="hidden px-4 py-3 whitespace-nowrap text-slate-700 tabular-nums md:table-cell">
                         {formatDate(report.admissionDate)}
                       </td>
+                      <td className="hidden px-4 py-3 whitespace-nowrap text-slate-700 tabular-nums md:table-cell">
+                        {formatCreated(report.createdAt)}
+                      </td>
                       {showAll && (
                         <td className="hidden px-4 py-3 text-slate-700 md:table-cell">
                           {report.socialWorkerName ?? <span className="text-slate-400">Sin asignar</span>}
@@ -120,6 +220,15 @@ export function MyReportsList({ canUpdate, showAll }: MyReportsListProps) {
                       )}
                       <td className="px-4 py-2 text-right whitespace-nowrap">
                         <div className="inline-flex gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Ver informe"
+                            aria-label={`Ver informe: ${report.patientName}`}
+                            onClick={() => navigate(`/informes/${report.id}`)}
+                          >
+                            <Eye className="size-4" />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon"

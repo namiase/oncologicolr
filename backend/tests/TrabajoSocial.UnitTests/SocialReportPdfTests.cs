@@ -3,7 +3,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using PdfSharp.Pdf.IO;
 using TrabajoSocial.Infrastructure;
+using TrabajoSocial.Application.Common.Exceptions;
 using TrabajoSocial.Application.Reports;
+using TrabajoSocial.Application.Settings;
 using TrabajoSocial.Domain.Entities.Reports;
 using TrabajoSocial.Infrastructure.Persistence;
 using TrabajoSocial.UnitTests.Support;
@@ -48,7 +50,7 @@ public sealed class SocialReportPdfTests
 
     private static SocialReportPrintModel Minimal => new()
     {
-        CompanyName = "Instituto de Oncología Dr. Luis Razetti",
+        InstitutionName = "Instituto de Oncología Dr. Luis Razetti",
         MedicalRecordNumber = "123456",
         AdmissionDate = "16/11/2026",
         PatientName = "Pérez González, Ana Isabel",
@@ -69,11 +71,9 @@ public sealed class SocialReportPdfTests
         BirthPlace = Text(SocialReportLimits.BirthPlace),
         BirthCountry = "Venezuela",
         BirthState = "Distrito Capital",
-        BirthMunicipality = "Libertador",
         BirthDate = "20/05/1980",
         Age = "46 años",
         Gender = [new PrintOption("F", true), new PrintOption("M", false)],
-        Race = "Morena",
         MaritalStatus =
         [
             new PrintOption("Soltero(a)", false), new PrintOption("Casado(a)", true), new PrintOption("Divorciado(a)", false),
@@ -84,28 +84,21 @@ public sealed class SocialReportPdfTests
         HomeAddress = Text(SocialReportLimits.Address),
         Phones = "0414-1234567 / 0212-7654321 / 0416-1112233 / 0426-4445566",
         Ivss = [new PrintOption("Sí", true), new PrintOption("No", false)],
-        Ipasme = "No",
-        InsurancePolicy = Text(SocialReportLimits.SocialSecurity),
         OtherSocialSecurity = Text(SocialReportLimits.SocialSecurity),
-        ReferredBy = Text(SocialReportLimits.FullLine),
         Workplace = Text(SocialReportLimits.FullLine),
         WorkAddress = Text(SocialReportLimits.Address),
         WorkPhones = "0212-5551234 / 0212-5559876",
         WorkSchedule = Text(SocialReportLimits.WorkSchedule),
-        IsPediatric = true,
-        GuardianFullName = Text(SocialReportLimits.GuardianName),
-        GuardianIdentityCard = "V-12345678",
-        GuardianKinship = "Madre",
         ContactAddress = Text(SocialReportLimits.Address),
-        ContactFullName = Text(SocialReportLimits.FullLine),
-        // 6 teléfonos de familiares, cada uno con un parentesco escrito en "Otro" al máximo.
-        ContactPhoneAndKinship = string.Join(" / ", Enumerable.Range(1, SocialReportLimits.ContactPhones)
-            .Select(i => $"0414-123456{i} ({Text(SocialReportLimits.OtherKinship)})")),
-        MedicalSocialArea = Text(SocialReportLimits.MedicalSocialArea),
-        PsychosocialArea = Text(SocialReportLimits.PsychosocialArea),
+        // Todos los familiares, cada uno con todos sus teléfonos y un parentesco escrito en "Otros" al máximo.
+        Contacts = [.. Enumerable.Range(1, SocialReportLimits.Contacts).Select(_ => new PrintContact(
+            Text(SocialReportLimits.FullLine),
+            string.Join(" / ", Enumerable.Range(1, SocialReportLimits.ContactPhones).Select(i => $"0414-123456{i}"))
+            + $" ({Text(SocialReportLimits.OtherKinship)})"))],
         SocioeconomicArea = Text(SocialReportLimits.SocioeconomicArea),
         PhysicalEnvironmentArea = Text(SocialReportLimits.PhysicalEnvironmentArea),
-        ClinicalDiagnosis = Text(SocialReportLimits.ClinicalDiagnosis),
+        PsychosocialArea = Text(SocialReportLimits.PsychosocialArea),
+        MedicalSocialArea = Text(SocialReportLimits.MedicalSocialArea),
         ReferralServices = Text(SocialReportLimits.ReferralServices),
         Observations = Text(SocialReportLimits.Observations)
     };
@@ -150,11 +143,78 @@ public sealed class SocialReportPdfTests
             await db.SaveChangesAsync();
         });
 
-        var report = await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().CreateAsync(Report()));
+        var report = await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().CreateAsync(Report(host)));
         var file = await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().GetPdfAsync(report.Id));
 
         Assert.Equal("Entrevista-HC123456-Perez-Gonzalez.pdf", file.FileName);
         Assert.Equal(2, PageCount(file.Content));
+    }
+
+    [Fact]
+    public async Task Report_header_shows_the_institution_name_or_else_the_company_name()
+    {
+        var renderer = new CapturingRenderer();
+        await using var host = await TestHost.CreateAsync(replaceServices: s => s.AddSingleton<ISocialReportPdfRenderer>(renderer));
+        var (_, mlopez) = await CreateWorker(host, "V-1111111", "mlopez");
+        ActAs(host, mlopez!.Value, "mlopez");
+        var report = await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().CreateAsync(Report(host)));
+        Task Download() => host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().GetPdfAsync(report.Id));
+
+        // Datos precargados: el menú dice "Trabajo Social"; el informe, el nombre del instituto.
+        var branding = await host.RunAsync(sp => sp.GetRequiredService<ISettingsService>().GetBrandingAsync());
+        Assert.Equal("Trabajo Social", branding.CompanyName);
+        Assert.Equal("Instituto de Oncología Dr. Luis Razetti", branding.ReportInstitutionName);
+        await Download();
+        Assert.Equal("Instituto de Oncología Dr. Luis Razetti", renderer.Last!.InstitutionName);
+
+        // Sin nombre para los informes, se usa el de la empresa (el permiso lo revisa el controlador).
+        branding = await host.RunAsync(sp => sp.GetRequiredService<ISettingsService>()
+            .UpdateBrandingAsync(new UpdateBrandingCommand("Trabajo Social", null, false, ReportInstitutionName: "  ")));
+        Assert.Null(branding.ReportInstitutionName);
+        await Download();
+        Assert.Equal("Trabajo Social", renderer.Last!.InstitutionName);
+
+        var tooLong = new UpdateBrandingCommand("Trabajo Social", null, false, ReportInstitutionName: new string('x', 151));
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            host.RunAsync(sp => sp.GetRequiredService<ISettingsService>().UpdateBrandingAsync(tooLong)));
+        Assert.Contains("reportInstitutionName", error.Errors.Keys);
+    }
+
+    [Fact]
+    public async Task Each_relative_prints_its_phones_and_kinship()
+    {
+        var renderer = new CapturingRenderer();
+        await using var host = await TestHost.CreateAsync(replaceServices: s => s.AddSingleton<ISocialReportPdfRenderer>(renderer));
+        var (_, mlopez) = await CreateWorker(host, "V-1111111", "mlopez");
+        ActAs(host, mlopez!.Value, "mlopez");
+        var mobile = await AreaCode(host, "0414");
+
+        var report = await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().CreateAsync(Report(host, r => r.Contacts =
+        [
+            new()
+            {
+                FullName = "Pérez, Rosa", KinshipOther = "Tía abuela",
+                Phones = [new() { AreaCodeId = mobile, Number = "1111111" }, new() { AreaCodeId = mobile, Number = "2222222" }]
+            },
+            new() { FullName = "Gómez, Luis" }
+        ])));
+        await host.RunAsync(sp => sp.GetRequiredService<ISocialReportService>().GetPdfAsync(report.Id));
+
+        Assert.Equal(
+            [new PrintContact("Pérez, Rosa", "0414-1111111 / 0414-2222222 (Tía abuela)"), new PrintContact("Gómez, Luis", null)],
+            renderer.Last!.Contacts);
+    }
+
+    /// <summary>Guarda el último modelo que se mandó a imprimir.</summary>
+    private sealed class CapturingRenderer : ISocialReportPdfRenderer
+    {
+        public SocialReportPrintModel? Last { get; private set; }
+
+        public byte[] Render(SocialReportPrintModel model)
+        {
+            Last = model;
+            return "%PDF"u8.ToArray();
+        }
     }
 
     /// <summary>

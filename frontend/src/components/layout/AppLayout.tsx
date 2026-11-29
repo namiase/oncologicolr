@@ -15,14 +15,23 @@ import { SessionWatcher } from './SessionWatcher'
 import { Sidebar } from './Sidebar'
 import { ThemeToggle } from './ThemeToggle'
 
+/**
+ * Ruta de menús hasta la opción de la pantalla actual. Gana la ruta más larga que coincide:
+ * en /informes/nuevo es "Crear" (/informes/nuevo), no "Consultar" (/informes).
+ */
 function findTrail(menus: MenuItem[], pathname: string, trail: MenuItem[] = []): MenuItem[] | null {
+  let best: MenuItem[] | null = null
   for (const menu of menus) {
     const next = [...trail, menu]
-    if (menu.path && (pathname === menu.path || pathname.startsWith(`${menu.path}/`))) return next
-    const found = findTrail(menu.children, pathname, next)
-    if (found) return found
+    const candidates = [
+      menu.path && (pathname === menu.path || pathname.startsWith(`${menu.path}/`)) ? next : null,
+      findTrail(menu.children, pathname, next),
+    ]
+    for (const candidate of candidates) {
+      if (candidate && (!best || (candidate.at(-1)!.path?.length ?? 0) > (best.at(-1)!.path?.length ?? 0))) best = candidate
+    }
   }
-  return null
+  return best
 }
 
 const COLLAPSED_KEY = 'ts:sidebar-collapsed'

@@ -8,6 +8,19 @@ import { defineConfig, type Plugin } from 'vite'
 const apiTarget = process.env.VITE_API_PROXY_TARGET ?? 'http://localhost:5080'
 
 /**
+ * Carpeta del proyecto con la letra de unidad en mayúscula. En Windows, si la terminal abre la
+ * carpeta como "d:\..." el build resuelve unos módulos con "d:" y otros con "D:", duplica React
+ * en el bundle y la aplicación queda en blanco (sin errores en la consola).
+ */
+const projectRoot = (() => {
+  const dir = fileURLToPath(new URL('.', import.meta.url))
+  return /^[a-z]:/.test(dir) ? dir[0]!.toUpperCase() + dir.slice(1) : dir
+})()
+if (process.platform === 'win32' && /^[a-z]:/.test(process.cwd())) {
+  process.chdir(process.cwd()[0]!.toUpperCase() + process.cwd().slice(1))
+}
+
+/**
  * Content Security Policy: solo se ejecutan scripts propios (bloquea scripts inyectados / XSS).
  * 'unsafe-inline' en estilos lo requieren las notificaciones (sonner); no permite ejecutar código.
  */
@@ -42,9 +55,10 @@ function cspMetaTag(): Plugin {
 }
 
 export default defineConfig({
+  root: projectRoot,
   plugins: [react(), tailwindcss(), cspMetaTag()],
   resolve: {
-    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+    alias: { '@': `${projectRoot}src` },
   },
   build: {
     rolldownOptions: {

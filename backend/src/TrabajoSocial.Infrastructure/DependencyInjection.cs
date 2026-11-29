@@ -53,6 +53,8 @@ public static class DependencyInjection
         services.AddSingleton<IJwtTokenService, JwtTokenService>();
         services.AddSingleton<IPasswordHasherService, PasswordHasherService>();
         services.AddSingleton<ISocialReportPdfRenderer, SocialReportPdfRenderer>();
+        services.AddSingleton<IAdmissionReportRenderer, AdmissionReportRenderer>();
+        services.AddSingleton<IDailyCasesReportRenderer, DailyCasesRenderer>();
 
         services.AddOptions<SeedOptions>().Bind(configuration.GetSection(SeedOptions.SectionName));
         services.AddScoped<ReferenceDataSeeder>();

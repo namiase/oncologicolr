@@ -38,6 +38,7 @@ internal sealed class CompanySettingConfiguration : IEntityTypeConfiguration<Com
         builder.ConfigureBase();
 
         builder.Property(e => e.CompanyName).HasMaxLength(150).IsRequired();
+        builder.Property(e => e.ReportInstitutionName).HasMaxLength(150);
         builder.Property(e => e.LogoPath).HasMaxLength(300);
         builder.Property(e => e.ReportHeaderPath).HasMaxLength(300);
     }
@@ -57,25 +58,24 @@ internal sealed class SocialReportConfiguration : IEntityTypeConfiguration<Socia
         builder.Property(e => e.PassportNumber).HasMaxLength(SocialReportLimits.PassportNumber);
         builder.Property(e => e.BirthPlace).HasMaxLength(SocialReportLimits.BirthPlace);
         builder.Property(e => e.HomeAddress).HasMaxLength(SocialReportLimits.Address);
-        builder.Property(e => e.InsurancePolicy).HasMaxLength(SocialReportLimits.SocialSecurity);
+        builder.Property(e => e.Locality).HasMaxLength(SocialReportLimits.Locality);
         builder.Property(e => e.OtherSocialSecurity).HasMaxLength(SocialReportLimits.SocialSecurity);
-        builder.Property(e => e.ReferredBy).HasMaxLength(SocialReportLimits.FullLine);
         builder.Property(e => e.Workplace).HasMaxLength(SocialReportLimits.FullLine);
         builder.Property(e => e.WorkAddress).HasMaxLength(SocialReportLimits.Address);
         builder.Property(e => e.WorkSchedule).HasMaxLength(SocialReportLimits.WorkSchedule);
-        builder.Property(e => e.GuardianFullName).HasMaxLength(SocialReportLimits.GuardianName);
-        builder.Property(e => e.GuardianIdentityCard).HasMaxLength(SocialReportLimits.IdentityCard);
         builder.Property(e => e.ContactAddress).HasMaxLength(SocialReportLimits.Address);
-        builder.Property(e => e.ContactFullName).HasMaxLength(SocialReportLimits.FullLine);
         builder.Property(e => e.MedicalSocialArea).HasMaxLength(SocialReportLimits.MedicalSocialArea);
         builder.Property(e => e.PsychosocialArea).HasMaxLength(SocialReportLimits.PsychosocialArea);
         builder.Property(e => e.SocioeconomicArea).HasMaxLength(SocialReportLimits.SocioeconomicArea);
         builder.Property(e => e.PhysicalEnvironmentArea).HasMaxLength(SocialReportLimits.PhysicalEnvironmentArea);
-        builder.Property(e => e.ClinicalDiagnosis).HasMaxLength(SocialReportLimits.ClinicalDiagnosis);
         builder.Property(e => e.ReferralServices).HasMaxLength(SocialReportLimits.ReferralServices);
         builder.Property(e => e.Observations).HasMaxLength(SocialReportLimits.Observations);
+        // Se guarda como número (1 = P, 2 = PE, 3 = NA).
+        builder.Property(e => e.ConditionType);
 
         builder.HasIndex(e => new { e.SocialWorkerId, e.AdmissionDate });
+        // Reporte de admisiones por día (administrador: todos los informes).
+        builder.HasIndex(e => e.AdmissionDate);
         builder.HasIndex(e => e.CreatedBy);
         builder.HasIndex(e => e.MedicalRecordNumber);
         builder.HasIndex(e => e.IdentityCard);
@@ -84,14 +84,11 @@ internal sealed class SocialReportConfiguration : IEntityTypeConfiguration<Socia
         builder.HasOne(e => e.Religion).WithMany().HasForeignKey(e => e.ReligionId);
         builder.HasOne(e => e.BirthCountry).WithMany().HasForeignKey(e => e.BirthCountryId);
         builder.HasOne(e => e.BirthState).WithMany().HasForeignKey(e => e.BirthStateId);
-        builder.HasOne(e => e.BirthMunicipality).WithMany().HasForeignKey(e => e.BirthMunicipalityId);
         builder.HasOne(e => e.Gender).WithMany().HasForeignKey(e => e.GenderId);
-        builder.HasOne(e => e.Race).WithMany().HasForeignKey(e => e.RaceId);
         builder.HasOne(e => e.MaritalStatus).WithMany().HasForeignKey(e => e.MaritalStatusId);
         builder.HasOne(e => e.EducationLevel).WithMany().HasForeignKey(e => e.EducationLevelId);
         builder.HasOne(e => e.Profession).WithMany().HasForeignKey(e => e.ProfessionId);
         builder.HasOne(e => e.Occupation).WithMany().HasForeignKey(e => e.OccupationId);
-        builder.HasOne(e => e.GuardianKinship).WithMany().HasForeignKey(e => e.GuardianKinshipId);
 
         // Columnas de la primera versión, reemplazadas por SocialReportPhones. Se conservan (sin uso,
         // como propiedades "sombra") porque no se eliminan columnas con datos sin que el usuario lo
@@ -102,6 +99,42 @@ internal sealed class SocialReportConfiguration : IEntityTypeConfiguration<Socia
         builder.Property<string?>("ContactPhone").HasMaxLength(12);
         builder.Property<Guid?>("ContactKinshipId");
         builder.HasOne<Kinship>().WithMany().HasForeignKey("ContactKinshipId");
+
+        // Campos que salieron del formulario y del PDF: municipio, raza, IPASME, póliza, referido
+        // por, paciente de pediatría (y su representante) y diagnóstico clínico. Igual que arriba,
+        // las columnas se conservan con los datos que ya tenían; el sistema ya no las lee ni las escribe.
+        builder.Property<Guid?>("BirthMunicipalityId");
+        builder.HasOne<Municipality>().WithMany().HasForeignKey("BirthMunicipalityId");
+        builder.Property<Guid?>("RaceId");
+        builder.HasOne<Race>().WithMany().HasForeignKey("RaceId");
+        builder.Property<bool?>("HasIpasme");
+        builder.Property<string?>("InsurancePolicy").HasMaxLength(30);
+        builder.Property<string?>("ReferredBy").HasMaxLength(100);
+        builder.Property<bool>("IsPediatric");
+        builder.Property<string?>("GuardianFullName").HasMaxLength(50);
+        builder.Property<string?>("GuardianIdentityCard").HasMaxLength(15);
+        builder.Property<Guid?>("GuardianKinshipId");
+        builder.HasOne<Kinship>().WithMany().HasForeignKey("GuardianKinshipId");
+        builder.Property<string?>("ClinicalDiagnosis").HasMaxLength(250);
+
+        // Un solo familiar por informe en la versión anterior; la migración ReportContacts lo copió a
+        // SocialReportContacts (familiar 1). La columna se conserva con su dato, sin uso.
+        builder.Property<string?>("ContactFullName").HasMaxLength(100);
+    }
+}
+
+internal sealed class SocialReportContactConfiguration : IEntityTypeConfiguration<SocialReportContact>
+{
+    public void Configure(EntityTypeBuilder<SocialReportContact> builder)
+    {
+        builder.ToTable("SocialReportContacts", Schemas.Default);
+        builder.ConfigureBase();
+
+        builder.Property(e => e.FullName).HasMaxLength(SocialReportLimits.FullLine);
+        builder.HasIndex(e => new { e.SocialReportId, e.SortOrder });
+
+        builder.HasOne(e => e.SocialReport).WithMany(r => r.Contacts).HasForeignKey(e => e.SocialReportId);
+        builder.HasOne(e => e.Kinship).WithMany().HasForeignKey(e => e.KinshipId);
     }
 }
 
@@ -118,6 +151,22 @@ internal sealed class SocialReportPhoneConfiguration : IEntityTypeConfiguration<
         builder.HasOne(e => e.SocialReport).WithMany(r => r.Phones).HasForeignKey(e => e.SocialReportId);
         builder.HasOne(e => e.AreaCode).WithMany().HasForeignKey(e => e.AreaCodeId);
         builder.HasOne(e => e.Kinship).WithMany().HasForeignKey(e => e.KinshipId);
+        builder.HasOne(e => e.Contact).WithMany(c => c.Phones).HasForeignKey(e => e.ContactId);
+    }
+}
+
+internal sealed class SocialReportChangeConfiguration : IEntityTypeConfiguration<SocialReportChange>
+{
+    public void Configure(EntityTypeBuilder<SocialReportChange> builder)
+    {
+        builder.ToTable("SocialReportChanges", Schemas.Default);
+        builder.ConfigureBase();
+
+        builder.Property(e => e.UserFullName).HasMaxLength(SocialReportChangeLimits.UserFullName).IsRequired();
+        builder.Property(e => e.ChangedFields).HasMaxLength(SocialReportChangeLimits.ChangedFields);
+        builder.HasIndex(e => new { e.SocialReportId, e.CreatedAt });
+
+        builder.HasOne(e => e.SocialReport).WithMany().HasForeignKey(e => e.SocialReportId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

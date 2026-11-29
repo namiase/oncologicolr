@@ -18,16 +18,25 @@ public sealed class SocialReportsController(ISocialReportService reports) : Cont
     public async Task<ActionResult<SocialReportContextDto>> GetContext(CancellationToken ct)
         => Ok(await reports.GetContextAsync(ct));
 
-    /// <summary>Informes visibles para el usuario (un administrador ve todos), del más reciente al más antiguo.</summary>
+    /// <summary>
+    /// Informes registrados visibles para el usuario (un administrador ve todos), del más reciente
+    /// al más antiguo. Filtros: búsqueda y rango de fecha de ingreso (?admissionFrom=&amp;admissionTo=).
+    /// </summary>
     [HttpGet]
-    [HasPermission(MenuCodes.CreateReport, PermissionAction.View)]
-    public async Task<ActionResult<PagedResult<SocialReportListItemDto>>> GetPaged([FromQuery] PagedQuery query, CancellationToken ct)
+    [HasPermission(MenuCodes.ConsultReports, PermissionAction.View)]
+    public async Task<ActionResult<PagedResult<SocialReportListItemDto>>> GetPaged([FromQuery] SocialReportListQuery query, CancellationToken ct)
         => Ok(await reports.GetPagedAsync(query, ct));
 
     [HttpGet("{id:guid}")]
-    [HasPermission(MenuCodes.CreateReport, PermissionAction.View)]
+    [HasPermission(MenuCodes.ConsultReports, PermissionAction.View)]
     public async Task<ActionResult<SocialReportDto>> GetById(Guid id, CancellationToken ct)
         => await reports.GetByIdAsync(id, ct) is { } item ? Ok(item) : NotFound();
+
+    /// <summary>Historial de guardados del informe: quién, cuándo y qué cambió.</summary>
+    [HttpGet("{id:guid}/history")]
+    [HasPermission(MenuCodes.ConsultReports, PermissionAction.View)]
+    public async Task<ActionResult<IReadOnlyList<SocialReportChangeDto>>> GetHistory(Guid id, CancellationToken ct)
+        => Ok(await reports.GetHistoryAsync(id, ct));
 
     [HttpPost]
     [HasPermission(MenuCodes.CreateReport, PermissionAction.Create)]
@@ -47,7 +56,7 @@ public sealed class SocialReportsController(ISocialReportService reports) : Cont
     /// trabajadora social para la firma (?socialWorkerId=); a los demás usuarios se les ignora.
     /// </summary>
     [HttpGet("{id:guid}/pdf")]
-    [HasPermission(MenuCodes.CreateReport, PermissionAction.View)]
+    [HasPermission(MenuCodes.ConsultReports, PermissionAction.View)]
     [Produces("application/pdf")]
     public async Task<IActionResult> GetPdf(Guid id, [FromQuery] Guid? socialWorkerId, CancellationToken ct)
     {

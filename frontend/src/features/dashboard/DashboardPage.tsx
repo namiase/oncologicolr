@@ -115,7 +115,7 @@ export function DashboardPage() {
         </h2>
         <div className="mt-3 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {canCreateReport && (
-            <QuickLink to="/informes/nuevo" title="Crear informe" description="Inicie un nuevo informe social." icon={FilePlus} />
+            <QuickLink to="/informes/nuevo" title="Nueva entrevista" description="Inicie una entrevista preliminar." icon={FilePlus} />
           )}
           {canSocialWorkers && (
             <QuickLink

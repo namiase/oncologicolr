@@ -39,6 +39,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<SocialWorker> SocialWorkers => Set<SocialWorker>();
     public DbSet<SocialReport> SocialReports => Set<SocialReport>();
     public DbSet<SocialReportPhone> SocialReportPhones => Set<SocialReportPhone>();
+    public DbSet<SocialReportContact> SocialReportContacts => Set<SocialReportContact>();
+    public DbSet<SocialReportChange> SocialReportChanges => Set<SocialReportChange>();
     public DbSet<CompanySetting> CompanySettings => Set<CompanySetting>();
     public DbSet<SeedHistory> SeedHistory => Set<SeedHistory>();
 

@@ -194,26 +194,49 @@ No hace falta código de frontend: la pantalla aparece sola en *Configuración �
 
 ### Informes (Entrevista preliminar)
 
-En *Crear informe* (permiso `CREATE_REPORT`) la trabajadora social llena en pantalla la **Entrevista preliminar** del formulario en papel. Al guardar, se descarga un **PDF de 2 hojas tamaño Carta**, con las mismas secciones y en el mismo orden, listo para imprimir.
+En el menú, *Entrevista preliminar* se despliega en dos opciones:
+
+| Opción | Ruta | Permiso | Qué hace |
+|---|---|---|---|
+| Consultar | `/informes` | `CONSULT_REPORTS` (ver) | **Informes registrados**: búsqueda al escribir (historia, nombre o cédula), rangos de **fecha de ingreso** y de **fecha de creación** (vacío = todos; la creación se toma en la hora del equipo), columna *Creado*, paginación y, por fila, **ver** el informe, descargar el PDF y editar. El botón **Nuevo** lleva a Crear. |
+| Ver | `/informes/{id}` | `CONSULT_REPORTS` (ver) | El informe **se muestra en el sistema** (el PDF de 2 hojas dentro de la página), con **Descargar PDF**, **Editar**, **Historial** y **Nueva entrevista**. Un administrador elige ahí quién firma el PDF (solo para el PDF). Aquí se llega al guardar, al crear o al editar. |
+| Crear | `/informes/nuevo` | `CREATE_REPORT` (crear; editar usa su permiso de editar) | La trabajadora social llena en pantalla la **Entrevista preliminar** del formulario en papel, en 4 pasos (Paciente, Contacto y trabajo, Familia, Evaluación social). **Guardar y ver informe** guarda y abre el informe en el sistema: un **PDF de 2 hojas tamaño Carta**, con las mismas secciones y en el mismo orden, listo para imprimir o descargar. |
+
+El grupo `PRELIMINARY_INTERVIEW` no tiene ruta. Los menús y sus permisos los crea y alinea `DbSeeder` al iniciar la API (el antiguo "Crear informe" pasó a ser *Crear* dentro del grupo). La lista, el detalle y el PDF de la API piden `CONSULT_REPORTS`; crear y editar, `CREATE_REPORT`. En la barra lateral, `SECTION_GROUPS` (`components/layout/Sidebar.tsx`) indica qué grupos se muestran como sección con título (*Configuración*); los demás se despliegan al hacer clic.
 
 **Contenido**
 
-- **Hoja 1, identificación del paciente:** historia clínica, fecha de ingreso, datos personales, nacimiento, dirección, seguridad social, trabajo, representante (paciente de pediatría) y familiares o conocidos.
-- **Hoja 2, evaluación social:** áreas médico social, psicosocial, socioeconómica y físico ambiental; diagnóstico clínico, servicios a que refieren, observaciones y la firma de la trabajadora social tratante (nombre, C.I., Nº ANTS y colegio).
-- **Datos:** se guardan en `dbo.SocialReports`. Los catálogos se referencian por FK: religión, sexo, raza, estado civil, grado de instrucción, profesión u oficio, parentesco, país, estado y municipio.
-- **Teléfonos:** se guardan en `dbo.SocialReportPhones`: código de área (tabla maestra *Códigos de área*) + número de 7 dígitos. Con "Agregar otro teléfono" caben hasta 4 del paciente, 2 del trabajo y 6 de familiares, cada uno de estos con su parentesco. En el PDF se escriben juntos: `0414-1234567 / 0212-8701234`.
-- **Columnas en desuso:** `Phone1`, `Phone2`, `WorkPhone`, `ContactPhone` y `ContactKinshipId` de la primera versión siguen en `dbo.SocialReports`, sin uso. La migración `ReportPhones` copió su contenido a `SocialReportPhones`. No se eliminaron porque borrar columnas con datos lo decide el usuario: si se quiere, se genera una migración que las elimine y se aplica a mano.
+- **Hoja 1, identificación del paciente:** historia clínica, fecha de ingreso, datos personales, nacimiento (lugar, país, estado, fecha y edad), dirección, seguridad social (IVSS y otros), trabajo y familiares o conocidos.
+- **Hoja 2, evaluación social:** en este orden, áreas socioeconómica, físico ambiental, psicosocial y médico social; servicios a que refieren, observaciones y la firma de la trabajadora social tratante (nombre, C.I., Nº ANTS y colegio).
+- **Datos:** se guardan en `dbo.SocialReports`. Los catálogos se referencian por FK: religión, sexo, estado civil, grado de instrucción, profesión u oficio, parentesco, país y estado.
+- **Localidad** (paso *Paciente*, junto a la dirección de habitación): ciudad o sector donde vive, hasta 40 caracteres. No está en el formulario en papel ni se imprime en la entrevista: es la columna *Localidad* de la [relación diaria Admisión](#reportes-relación-diaria-admisión) (`SocialReports.Locality`, migración `ReportLocality`).
+- **Obligatorios:** historia clínica, fecha de ingreso, apellidos, nombres, **sexo**, **fecha de nacimiento** y **tipo de condición**. Los tres últimos los pide la relación por vulnerabilidad (ver [Reportes](#reportes-relación-por-vulnerabilidad)).
+- **Mayúscula inicial:** al salir del campo, los apellidos, los nombres y el nombre de cada familiar llevan mayúscula al inicio de cada palabra ("maría josé pérez de la cruz" → "María José Pérez de la Cruz"; las partículas de, del, la, las, los, y quedan como se escribieron si no van al inicio). Los demás textos (lugar de nacimiento, direcciones, localidad, trabajo, otros, las áreas, servicios y observaciones) llevan mayúscula en la primera letra; si empiezan con un número ("23 de Enero") no cambian. Solo se toca la primera letra, nunca el resto. La API lo aplica también al guardar (`Application/Common/TextCase.cs`, copiado en `frontend/src/lib/textCase.ts`). Lo mismo con los nombres y apellidos de las trabajadoras sociales y el nombre completo de los usuarios ("fernando enrique castros manuel" → "Fernando Enrique Castros Manuel"). Historia clínica, pasaporte y cédula no cambian.
+- **Sexo** tiene buscador aunque la lista sea corta: al escribir "m" o "f" sobre el campo se filtra y Enter elige. En todas las listas, las opciones que empiezan por lo escrito (o cuyo código es justo eso) van primero.
+- **Tipo de condición** (paso *Evaluación social*, **de último**, porque se sabe al terminar la entrevista): P pobreza, PE pobreza extrema o NA no aplica. No está en el formulario en papel y no se imprime en la entrevista; se guarda en `SocialReports.ConditionType` (1 = P, 2 = PE, 3 = NA) y la API lo recibe y devuelve como `"P"`, `"PE"` o `"NA"`. Los informes guardados antes de este dato quedan sin él hasta que se editen.
+- **Teléfonos:** se guardan en `dbo.SocialReportPhones`: código de área (tabla maestra *Códigos de área*) + número de 7 dígitos. Con "Agregar otro teléfono" caben hasta 4 del paciente, 2 del trabajo y 3 por cada familiar. En el PDF se escriben juntos: `0414-1234567 / 0212-8701234`.
+- **Familiares o conocidos:** se guardan en `dbo.SocialReportContacts`: apellidos y nombres, parentesco (tabla maestra, con "Otros") y sus teléfonos (`SocialReportPhones.ContactId`). Con "Agregar otro familiar" caben hasta 3; un familiar sin ningún dato no se guarda. En la hoja 1 cada uno ocupa dos líneas, como en el papel: *Apellidos y Nombres* y *Teléfonos y Parentesco* (`0414-1234567 / 0212-8701234 (Hermana)`). Si no hay ninguno, se imprime un bloque en blanco. Cada teléfono de familiar guarda también una copia del parentesco en `SocialReportPhones.KinshipId`, que es donde estaba en la versión anterior.
+- **Columnas en desuso:** siguen en `dbo.SocialReports`, sin uso (propiedades "sombra" en `SocialReportConfiguration`):
+  - `Phone1`, `Phone2`, `WorkPhone`, `ContactPhone` y `ContactKinshipId`, de la primera versión. La migración `ReportPhones` copió su contenido a `SocialReportPhones`.
+  - `BirthMunicipalityId`, `RaceId`, `HasIpasme`, `InsurancePolicy`, `ReferredBy`, `IsPediatric`, `GuardianFullName`, `GuardianIdentityCard`, `GuardianKinshipId` y `ClinicalDiagnosis`: municipio, raza, IPASME, póliza, referido por, paciente de pediatría con su representante y diagnóstico clínico salieron del formulario y del PDF. Los informes que ya los tenían los conservan; al editar no se tocan.
+  - `ContactFullName`: el único familiar de la versión anterior. La migración `ReportContacts` lo copió a `SocialReportContacts` como familiar 1, con el parentesco de sus teléfonos (si sus teléfonos tenían parentescos distintos, se creó un familiar por parentesco).
+
+  No se eliminaron porque borrar columnas con datos lo decide el usuario: si se quiere, se genera una migración que las elimine y se aplica a mano.
 
 **Ayudas para llenarlo rápido**
 
 - **Listas con búsqueda:** todas las listas se filtran escribiendo, sin importar acentos ni mayúsculas (`SearchableSelect`, en `components/ui`). Es la única lista desplegable del sistema: también la usan los formularios y filtros de las tablas maestras, usuarios, reportes y la paginación. Con menos de 8 opciones y sin "Otro" se abre sin caja de búsqueda.
-- **Opción "Otro":** religión, raza, estado civil, grado de instrucción, profesión u oficio, parentesco y código de área la tienen. Al elegirla, o al escribir un valor que no está y elegir "Agregar «…»", aparece un campo para escribirlo. Al guardar, el valor se agrega a la tabla maestra con sus mismas reglas: activo, sin duplicados (sin importar mayúsculas) y con la primera letra en mayúscula. Si ya existía, se reutiliza. Los códigos de área nuevos deben tener 4 dígitos y empezar por 0 (p. ej. `0261`).
+- **Opción "Otros":** religión, estado civil, grado de instrucción, profesión u oficio, parentesco y código de área la tienen. Al elegirla se abre una ventana para escribir el valor; si en la búsqueda se escribe un valor que no está y se elige "Agregar «…»", se toma directo. La lista muestra el valor escrito ("Wicca (nuevo)"). Al guardar, el valor se agrega a la tabla maestra con sus mismas reglas: activo, sin duplicados (sin importar mayúsculas) y con la primera letra en mayúscula. Si ya existía, se reutiliza. Los códigos de área nuevos deben tener 4 dígitos y empezar por 0 (p. ej. `0261`).
 - La fecha de ingreso es la de hoy por defecto.
 - La edad se calcula sola con la fecha de nacimiento.
-- "Paciente de pediatría" se marca sola si el paciente es menor de 18 años.
 - Venezuela viene preseleccionada como país de nacimiento.
 - La cédula toma su formato mientras se escribe (`V-12345678`).
 - **Borrador:** se guarda en la pestaña (`sessionStorage`, por usuario). Si la sesión se cierra por inactividad a mitad de una entrevista, al volver se recupera. Se borra al guardar el informe o al descartarlo.
+- **Campos que faltan:** si al guardar falta un campo obligatorio, se dice cuál y se lleva a la usuaria a su paso y al campo. El mensaje de error se quita en cuanto escribe o corrige el valor (también el del campo relacionado: la lista y su "Otros", la fila completa de un teléfono); ver `fieldsToRecheck` en `reportSteps.ts`.
+
+**Historial de cambios**
+
+Cada vez que se guarda un informe queda un registro en `dbo.SocialReportChanges`: fecha y hora, usuario (con su nombre tal como estaba ese día), si lo creó o guardó cambios, y qué campos cambió ("Apellidos, Teléfonos"). En *Editar*, el botón **Historial** lo muestra. La migración `ReportChanges` creó el registro de los informes que ya existían a partir de su fecha de creación y de su última edición; en esos no se sabe qué campos cambiaron.
 
 **Regla de las 2 hojas**
 
@@ -226,9 +249,11 @@ En *Crear informe* (permiso `CREATE_REPORT`) la trabajadora social llena en pant
   REPORT_PDF_SAMPLES=/ruta/salida dotnet test --filter Write_samples_when_requested
   ```
 
-**Membrete**
+**Membrete y nombre en los informes**
 
-En *Configuración → Empresa y logo* se sube la imagen del encabezado oficial (banner del ministerio y logos; PNG o JPG). Se imprime a lo ancho, arriba de la hoja 1, seguida del nombre de la empresa y el título "ENTREVISTA PRELIMINAR". Sin membrete, se usan el logo (si es PNG o JPG) y el nombre.
+En *Configuración → Empresa y logo* se sube la imagen del encabezado oficial (banner del ministerio y logos; PNG o JPG). Se imprime a lo ancho, arriba de la hoja 1, seguida del **nombre en los informes** en mayúsculas ("INSTITUTO DE ONCOLOGÍA DR. LUIS RAZETTI") y el título "ENTREVISTA PRELIMINAR". Sin membrete, se usan el logo (si es PNG o JPG) y ese nombre.
+
+El nombre en los informes (`CompanySettings.ReportInstitutionName`) es aparte del nombre de la empresa, que se muestra en el menú, el inicio de sesión y la pestaña del navegador ("Trabajo Social"). Si se deja vacío, el informe usa el nombre de la empresa. La migración `ReportInstitutionName` lo llenó con "Instituto de Oncología Dr. Luis Razetti"; en una base nueva lo pone `DbSeeder` (`Seed:ReportInstitutionName`).
 
 **Quién ve qué**
 
@@ -243,9 +268,60 @@ La trabajadora tratante de un informe es la vinculada al usuario que lo crea: no
 - Para cualquier otro usuario, el informe "no existe": la API responde 404, no 403.
 - Una trabajadora social con informes no se puede eliminar, porque los informes deben seguir mostrando quién los firmó. Puede inactivarse.
 
+### Reportes: relación por vulnerabilidad
+
+El menú *Reportes* (`REPORTS_GROUP`, sin ruta) se despliega en *Relación por vulnerabilidad* (`/reportes`, permiso `REPORTS`, el código que ya tenía el antiguo menú *Reportes*) y *Relación diaria Admisión* (`/reportes/relacion-diaria`, permiso `DAILY_CASES`). `DbSeeder` crea las opciones y da permiso de ver a los perfiles Administrador y Trabajadora Social. Las usuarias con la sesión abierta ven el menú nuevo al volver a iniciar sesión.
+
+*Relación por vulnerabilidad* (antes "Admisiones por género y edad"; título del PDF y del Excel: "RELACIÓN POR VULNERABILIDAD"; archivo `Relacion-por-vulnerabilidad-aaaa-mm-dd-al-aaaa-mm-dd`) es la hoja de admisiones de Trabajo Social, armada sola con las entrevistas preliminares. Es **mensual**, como la hoja: se elige el rango de **fecha de ingreso** dentro de un mismo mes (por defecto el mes actual; atajos *Este mes* y *Mes anterior*). No se puede tomar, por ejemplo, junio con julio: al cambiar la fecha inicial a otro mes, la final pasa al último día de ese mes. Se ve en pantalla y con los botones **Excel** y **PDF** se descarga.
+
+El encabezado copia el de la hoja: el mes sobre "Fecha"; "Género" sobre Mujer F y Hombre M; MA, MAM, HA y HAM ocupando las dos filas; "Condición" sobre cada P, PE y NA; "Total" sobre Admisión.
+
+**La pantalla** (`features/reports/ReportsPage.tsx`, diseño elegido en /design-shotgun):
+
+- **Arriba:** *Admisiones del mes* (con una línea de las admisiones por día) y *Mujeres · Hombres* (con la barra y el porcentaje).
+- **Semanas plegables:** cada semana es una tarjeta. Abierta muestra su parte de la hoja (días y TOTAL); cerrada, una línea con mujeres, hombres, PE y admisiones. Al entrar se abre la semana de hoy (o la primera). Los botones *Todo el mes* y *Semana N* abren todas o solo una. Al final va el **TOTAL GENERAL** (mujeres, hombres, P, PE, NA y admisiones).
+- **Panel derecho:** el mes con flechas ‹ ›, *Desde* y *Hasta*, la trabajadora social (administrador), **Condición del mes** por género (una tarjeta para mujeres y otra para hombres, cada una con su total y P, PE y NA), los informes **por completar** y los botones **Descargar PDF** y **Descargar Excel**. En pantallas angostas el panel va primero.
+- *Condición del mes* cuenta a todas las mujeres y todos los hombres, también a los menores de 18 (`WomenConditions` y `MenConditions` en la API). Por eso su P, PE y NA pueden ser mayores que la suma de las columnas de la hoja, que solo cuentan adultos y adultos mayores.
+
+| Columna | Qué cuenta |
+|---|---|
+| Mujer F / Hombre M | Todas las mujeres / hombres ingresados ese día (sexo con código `F` o `M` en la tabla maestra *Sexo*). |
+| MA / HA | Mujer / hombre adulto: de 18 a 54 años cumplidos a la fecha de ingreso. |
+| MAM / HAM | Mujer / hombre adulto mayor: 55 años o más. |
+| P, PE, NA | De cada grupo anterior, cuántos tienen pobreza, pobreza extrema o no aplica (tipo de condición del informe). |
+| Admisión | Total de ingresos del día. |
+
+- **Filas:** de lunes a jueves siempre, como la hoja; viernes, sábado y domingo solo si ese día hubo ingresos. Después de cada semana va su **TOTAL** y al final el **TOTAL GENERAL**.
+- Los menores de 18 años cuentan en Mujer F u Hombre M y en Admisión, pero en ningún grupo de edad.
+- Un informe sin sexo, fecha de nacimiento o tipo de condición (los anteriores a estos datos obligatorios) solo suma en Admisión. La pantalla los lista con un enlace para completarlos.
+- **Quién ve qué:** cualquier usuario con permiso del reporte consulta **el suyo o el de cualquier trabajadora social** (no solo los que ve en *Consultar*). Por defecto se elige la trabajadora vinculada al usuario; *Todas* junta las de todas. En *Por completar*, el enlace *Completar* sale solo en los informes que el usuario puede editar (los suyos, o todos si es administrador).
+- **API:** `GET /api/reports/admissions?from=&to=&socialWorkerId=` (JSON) y `GET /api/reports/admissions/{pdf|xlsx}` (archivo). Las edades y las reglas están en `Application/Reports/AdmissionReport.cs`.
+- **Archivos:** el PDF es Carta horizontal (`Infrastructure/Reports/AdmissionReportRenderer.cs`, PDFsharp), con el membrete y el nombre en los informes. El mes cabe en una hoja: si hay muchos días con ingresos, las filas se achican; solo si ni así caben sigue en otra hoja con el encabezado repetido. El Excel usa ClosedXML (licencia MIT): una hoja con las mismas columnas, el encabezado fijo y lista para imprimir horizontal. `REPORT_PDF_SAMPLES=/ruta dotnet test --filter Write_samples_when_requested` también escribe `admisiones.pdf` y `admisiones.xlsx` de muestra.
+
+### Reportes: relación diaria Admisión
+
+*Reportes → Relación diaria Admisión* (antes "Relación diaria de casos"; archivo `Relacion-diaria-admision-aaaa-mm-dd`) reproduce la hoja diaria "Relación diaria de casos atendidos en servicio de admisión": una fila por cada entrevista preliminar con **fecha de ingreso** en el día elegido (por defecto hoy; flechas ‹ › para el día anterior o siguiente), en el orden en que se registraron. Se ve en pantalla y se descarga en **PDF** o **Excel**.
+
+| Columna | De dónde sale |
+|---|---|
+| Historia clínica, Apellido y nombre | La entrevista. En pantalla, la historia lleva a *Editar* (si el usuario puede editar). |
+| Edad | Años cumplidos a la fecha de ingreso, solo el número ("63"); en el Excel va como número. A un bebé de menos de un año se le deja la unidad ("8 meses"). |
+| Localidad | El campo *Localidad* de la entrevista. |
+| Adulto F / M | X si es mujer / hombre de 18 a 54 años cumplidos a la fecha de ingreso. |
+| Adulto mayor F / M | X si es mujer / hombre de 55 años o más. Los menores de 18, o sin sexo o fecha de nacimiento, quedan sin X. |
+| Graffar estrato | El tipo de condición de la entrevista, con su nombre: *Pobreza*, *Pobreza extrema* o *No aplica*. |
+| Observación | **Vacía**, para escribir a mano: no es la observación de la entrevista preliminar. En el PDF cada fila tiene alto para tres renglones; en pantalla no se muestra. |
+
+- **Encabezado como la hoja:** membrete (el de *Empresa y logo*), nombre en los informes, el título, *FECHA* a la izquierda y *TRABAJADORA SOCIAL* a la derecha ("Todas" si un administrador no filtra). "Adulto" y "Adulto mayor" van sobre sus F y M; las demás columnas ocupan las dos filas del encabezado. En la hoja en papel las dos columnas de edad dicen "ADULTO MAYOR"; aquí la primera es *Adulto* (18 a 54), con los mismos grupos que la relación por vulnerabilidad.
+- **PDF en Carta vertical** (`Infrastructure/Reports/DailyCasesRenderer.cs`), para que quepan más pacientes por hoja: unas 21 filas con membrete y 23 sin él (cada fila tiene alto para tres renglones de observación). Cada hoja se completa con filas en blanco para anotar a mano; si los casos no caben, siguen en otra hoja con el encabezado repetido. Al pie van la leyenda, *Casos atendidos: N* y el número de página.
+- **Excel:** una hoja con las mismas columnas, el encabezado fijo y lista para imprimir vertical.
+- **Pantalla** (`features/reports/DailyCasesPage.tsx`): la tabla a la izquierda y, a la derecha, el día, la trabajadora social (administrador), el resumen del día (casos, mujeres, hombres, adultos, adultos mayores, P y PE) y las descargas. En pantallas angostas el panel va primero y la tabla se desplaza de lado.
+- **Quién ve qué:** igual que la relación por vulnerabilidad: el suyo o el de cualquier trabajadora social (por defecto, la del usuario). La historia clínica lleva a *Editar* solo en los informes que el usuario puede editar.
+- **API:** `GET /api/reports/daily-cases?date=&socialWorkerId=` (JSON) y `GET /api/reports/daily-cases/{pdf|xlsx}` (archivo). Las reglas están en `Application/Reports/DailyCasesReport.cs`. `REPORT_PDF_SAMPLES=/ruta dotnet test --filter Write_samples_when_requested` también escribe `relacion-diaria.pdf` y `relacion-diaria.xlsx` de muestra.
+
 ## Pruebas
 
 ```bash
-cd backend && dotnet test     # 60 pruebas: auditoría, soft delete, unicidad, jerarquías, login, bloqueo, inactividad, revocación, datos precargados, usuarios, informes y PDF de 2 hojas
+cd backend && dotnet test     # 93 pruebas: auditoría, soft delete, unicidad, jerarquías, login, bloqueo, inactividad, revocación, datos precargados, usuarios, informes (filtros, historial y mayúsculas), PDF de 2 hojas, relación por vulnerabilidad y relación diaria
 cd frontend && npm run build && npm run lint
 ```

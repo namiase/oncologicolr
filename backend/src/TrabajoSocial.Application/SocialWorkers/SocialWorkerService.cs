@@ -141,11 +141,12 @@ public sealed class SocialWorkerService(
         }
 
         // El vínculo con un usuario del sistema se gestiona desde el módulo de Usuarios.
-        entity.FirstNames = dto.FirstNames.Trim();
-        entity.LastNames = dto.LastNames.Trim();
+        // Nombres y apellidos con mayúscula al inicio de cada palabra; el colegio, en la primera letra.
+        entity.FirstNames = TextCase.Name(dto.FirstNames.Trim())!;
+        entity.LastNames = TextCase.Name(dto.LastNames.Trim())!;
         entity.IdentityCard = identityCard!;
         entity.AntsRegistrationNumber = ants;
-        entity.SocialWorkersAssociation = dto.SocialWorkersAssociation.Trim();
+        entity.SocialWorkersAssociation = TextCase.Sentence(dto.SocialWorkersAssociation.Trim())!;
         entity.GraduationYear = dto.GraduationYear;
         entity.StatusId = dto.StatusId;
     }

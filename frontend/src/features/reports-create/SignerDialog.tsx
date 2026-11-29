@@ -21,7 +21,8 @@ const patientOf = (report: DownloadTarget) => report.patientName ?? [report.last
 
 /**
  * Solo administradores: antes de descargar el PDF eligen quién firma. Por defecto, la trabajadora
- * del informe; sin elegir ninguna, la firma sale en blanco para llenarla a mano.
+ * del informe; sin elegir ninguna, la firma sale en blanco para llenarla a mano. La elección es
+ * solo para ese PDF: no cambia el informe.
  */
 export function SignerDialog({ report, onClose }: { report: DownloadTarget; onClose: () => void }) {
   const socialWorkers = useLookup('/social-workers/lookup')

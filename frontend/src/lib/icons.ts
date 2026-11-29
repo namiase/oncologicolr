@@ -2,10 +2,14 @@ import { createElement } from 'react'
 import {
   Building,
   ChartColumn,
+  ChartPie,
   Circle,
+  ClipboardList,
   Database,
   FilePlus,
   House,
+  ListChecks,
+  Search,
   Settings,
   UserCog,
   Users,
@@ -23,6 +27,10 @@ const menuIcons: Record<string, LucideIcon> = {
   building: Building,
   'building-2': Building,
   'chart-column': ChartColumn,
+  'chart-pie': ChartPie,
+  'clipboard-list': ClipboardList,
+  'list-checks': ListChecks,
+  search: Search,
 }
 
 /** Renderiza el icono de un menú por nombre (Circle si no existe). */

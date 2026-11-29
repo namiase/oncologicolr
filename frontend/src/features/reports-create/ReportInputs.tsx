@@ -1,7 +1,6 @@
-import { useState, type ComponentProps, type ReactNode } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { Card } from '@/components/ui/Feedback'
-import { Input, Textarea } from '@/components/ui/Input'
-import { SearchableSelect, type SearchableOption } from '@/components/ui/SearchableSelect'
+import { Textarea } from '@/components/ui/Input'
 import { cn } from '@/lib/cn'
 
 /** Sección numerada del formulario, en el mismo orden que el formulario en papel. */
@@ -37,63 +36,6 @@ export function Section({
         <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2 lg:grid-cols-6">{children}</div>
       </section>
     </Card>
-  )
-}
-
-type Prefix = 'V' | 'E'
-
-const NATIONALITIES: SearchableOption[] = [
-  { value: 'V', label: 'V (venezolano)', short: 'V' },
-  { value: 'E', label: 'E (extranjero)', short: 'E' },
-]
-
-interface CompositeInputProps {
-  id: string
-  value: string
-  onChange: (value: string) => void
-  onBlur?: () => void
-  invalid?: boolean
-  describedBy?: string
-}
-
-/** Cédula: nacionalidad (V/E) + número. El valor es "V-12345678" o '' si no hay número. */
-export function IdentityCardInput({ id, value, onChange, onBlur, invalid, describedBy }: CompositeInputProps) {
-  const parsed = /^([VE])-(\d*)$/.exec(value)
-  const [localPrefix, setLocalPrefix] = useState<Prefix>('V')
-  const prefix = (parsed?.[1] as Prefix | undefined) ?? localPrefix
-  const number = parsed?.[2] ?? ''
-  const emit = (p: Prefix, n: string) => onChange(n ? `${p}-${n}` : '')
-
-  return (
-    <div className="flex gap-2">
-      <div className="w-18 shrink-0">
-        <SearchableSelect
-          id={`${id}-nationality`}
-          ariaLabel="Nacionalidad"
-          value={prefix}
-          options={NATIONALITIES}
-          invalid={invalid}
-          describedBy={describedBy}
-          onBlur={onBlur}
-          onChange={(next) => {
-            setLocalPrefix(next as Prefix)
-            emit(next as Prefix, number)
-          }}
-        />
-      </div>
-      <Input
-        id={id}
-        inputMode="numeric"
-        autoComplete="off"
-        placeholder="12345678"
-        maxLength={9}
-        value={number}
-        invalid={invalid}
-        aria-describedby={describedBy}
-        onBlur={onBlur}
-        onChange={(e) => emit(prefix, e.target.value.replace(/\D/g, ''))}
-      />
-    </div>
   )
 }
 

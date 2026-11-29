@@ -12,7 +12,7 @@ public enum ReportPhoneKind
     /// <summary>Teléfonos del lugar de trabajo.</summary>
     Work = 2,
 
-    /// <summary>Teléfonos de familiares o conocidos, con su parentesco.</summary>
+    /// <summary>Teléfonos de un familiar o conocido (<see cref="SocialReportPhone.Contact"/>).</summary>
     Contact = 3
 }
 
@@ -30,7 +30,14 @@ public class SocialReportPhone : BaseEntity
     /// <summary>Número sin el código de área (7 dígitos).</summary>
     public string Number { get; set; } = string.Empty;
 
-    /// <summary>Parentesco (solo en los teléfonos de familiares o conocidos).</summary>
+    /// <summary>Familiar o conocido al que pertenece (solo en los teléfonos de familiares).</summary>
+    public Guid? ContactId { get; set; }
+    public SocialReportContact? Contact { get; set; }
+
+    /// <summary>
+    /// En los teléfonos de familiares, copia del parentesco de su familiar (<see cref="SocialReportContact.KinshipId"/>,
+    /// que es el que se usa). En la versión anterior el parentesco iba por teléfono; se mantiene igual al del familiar.
+    /// </summary>
     public Guid? KinshipId { get; set; }
     public Kinship? Kinship { get; set; }
 

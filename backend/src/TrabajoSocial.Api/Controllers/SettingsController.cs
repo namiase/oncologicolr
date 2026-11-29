@@ -35,7 +35,8 @@ public sealed class SettingsController(ISettingsService settings) : ControllerBa
             logo is null ? null : new ImageUpload(logo, form.Logo!.FileName, form.Logo.Length),
             form.RemoveLogo,
             header is null ? null : new ImageUpload(header, form.ReportHeader!.FileName, form.ReportHeader.Length),
-            form.RemoveReportHeader);
+            form.RemoveReportHeader,
+            form.ReportInstitutionName);
         return Ok(await settings.UpdateBrandingAsync(command, ct));
     }
 
@@ -53,5 +54,9 @@ public sealed class SettingsController(ISettingsService settings) : ControllerBa
         public IFormFile? ReportHeader { get; set; }
 
         public bool RemoveReportHeader { get; set; }
+
+        /// <summary>Nombre que encabeza los informes; vacío: el de la empresa.</summary>
+        [MaxLength(150)]
+        public string? ReportInstitutionName { get; set; }
     }
 }

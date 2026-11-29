@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { FieldValues, Path } from 'react-hook-form'
 import type { ZodType } from 'zod'
+import type { TextCase } from '@/lib/textCase'
 
 /** Mínimo que debe tener cualquier registro administrable con el CRUD genérico. */
 export interface CrudEntity {
@@ -25,7 +26,8 @@ export interface ColumnConfig<TItem> {
   hideOnMobile?: boolean
 }
 
-export type FieldType = 'text' | 'password' | 'textarea' | 'number' | 'select' | 'lookup' | 'status'
+/** identityCard: cédula en dos partes, la nacionalidad (V/E) en una lista y el número aparte ("V-12345678"). */
+export type FieldType = 'text' | 'password' | 'textarea' | 'number' | 'select' | 'lookup' | 'status' | 'identityCard'
 
 export type FormMode = 'create' | 'edit'
 
@@ -55,6 +57,8 @@ export interface FieldConfig<TForm extends FieldValues, TItem = unknown> {
   /** Visible pero no editable al editar (p. ej. el nombre de usuario). */
   readOnlyOnEdit?: boolean
   autoComplete?: string
+  /** Texto: al salir del campo, mayúscula al inicio de cada palabra ('name') o en la primera letra ('sentence'). */
+  textCase?: TextCase
 }
 
 export interface CrudFilters {

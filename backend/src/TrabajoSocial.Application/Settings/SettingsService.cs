@@ -6,17 +6,24 @@ using TrabajoSocial.Domain.Entities.Settings;
 namespace TrabajoSocial.Application.Settings;
 
 /// <param name="ReportHeaderUrl">Membrete de los informes impresos (null: se usa el logo y el nombre).</param>
-public sealed record BrandingDto(string CompanyName, string? LogoUrl, string? ReportHeaderUrl = null);
+/// <param name="ReportInstitutionName">Nombre que encabeza los informes (null: el de la empresa).</param>
+public sealed record BrandingDto(
+    string CompanyName,
+    string? LogoUrl,
+    string? ReportHeaderUrl = null,
+    string? ReportInstitutionName = null);
 
 /// <summary>Archivo de imagen recibido (logo o membrete).</summary>
 public sealed record ImageUpload(Stream Content, string? FileName, long Length);
 
+/// <param name="ReportInstitutionName">Vacío o null: los informes usan el nombre de la empresa.</param>
 public sealed record UpdateBrandingCommand(
     string CompanyName,
     ImageUpload? Logo,
     bool RemoveLogo,
     ImageUpload? ReportHeader = null,
-    bool RemoveReportHeader = false);
+    bool RemoveReportHeader = false,
+    string? ReportInstitutionName = null);
 
 public interface ISettingsService
 {
@@ -31,6 +38,7 @@ public sealed class SettingsService(
 {
     public const long MaxLogoBytes = 2 * 1024 * 1024;
     public const string DefaultCompanyName = "Trabajo Social";
+    public const int MaxNameLength = 150;
 
     private static readonly Dictionary<string, byte[][]> AllowedSignatures = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -46,17 +54,21 @@ public sealed class SettingsService(
     public async Task<BrandingDto> GetBrandingAsync(CancellationToken ct = default)
     {
         var setting = await settings.Query().OrderBy(s => s.CreatedAt).FirstOrDefaultAsync(ct);
-        return setting is null
-            ? new BrandingDto(DefaultCompanyName, null)
-            : new BrandingDto(setting.CompanyName, setting.LogoPath, setting.ReportHeaderPath);
+        return setting is null ? new BrandingDto(DefaultCompanyName, null) : ToDto(setting);
     }
 
     public async Task<BrandingDto> UpdateBrandingAsync(UpdateBrandingCommand command, CancellationToken ct = default)
     {
         var companyName = command.CompanyName.Trim();
-        if (companyName.Length is 0 or > 150)
+        if (companyName.Length is 0 or > MaxNameLength)
         {
             throw new ValidationException("companyName", "El nombre de la empresa es obligatorio (máximo 150 caracteres).");
+        }
+
+        var institutionName = command.ReportInstitutionName?.Trim();
+        if (institutionName?.Length > MaxNameLength)
+        {
+            throw new ValidationException("reportInstitutionName", "El nombre en los informes admite como máximo 150 caracteres.");
         }
 
         var setting = await settings.QueryTracked().OrderBy(s => s.CreatedAt).FirstOrDefaultAsync(ct);
@@ -67,6 +79,7 @@ public sealed class SettingsService(
         }
 
         setting.CompanyName = companyName;
+        setting.ReportInstitutionName = string.IsNullOrEmpty(institutionName) ? null : institutionName;
         var previousLogo = setting.LogoPath;
         var previousHeader = setting.ReportHeaderPath;
 
@@ -108,8 +121,11 @@ public sealed class SettingsService(
             await fileStorage.DeleteAsync(previousHeader, ct);
         }
 
-        return new BrandingDto(setting.CompanyName, setting.LogoPath, setting.ReportHeaderPath);
+        return ToDto(setting);
     }
+
+    private static BrandingDto ToDto(CompanySetting setting) =>
+        new(setting.CompanyName, setting.LogoPath, setting.ReportHeaderPath, setting.ReportInstitutionName);
 
     private sealed record ValidatedImage(MemoryStream Content, string Extension) : IAsyncDisposable
     {

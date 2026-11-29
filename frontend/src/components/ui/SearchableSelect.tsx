@@ -46,6 +46,11 @@ interface SearchableSelectProps {
   autoFocus?: boolean
   /** Texto del campo cerrado en lugar de la etiqueta de la opción (p. ej. el valor escrito en "Otros"). */
   displayValue?: string
+  /**
+   * Siempre con caja de búsqueda, aunque la lista sea corta (p. ej. Sexo): al escribir sobre el
+   * campo se abre filtrando y Enter elige. Sin indicarlo, las listas cortas se abren sin búsqueda.
+   */
+  searchable?: boolean
   className?: string
   ref?: Ref<HTMLButtonElement>
 }
@@ -101,6 +106,7 @@ export function SearchableSelect({
   ariaLabel,
   required,
   displayValue,
+  searchable: forceSearch,
   autoFocus,
   className,
   ref,
@@ -126,21 +132,39 @@ export function SearchableSelect({
     [ref],
   )
 
-  const searchable = (others?.length ?? 0) > 0 || options.length >= SEARCH_MIN_OPTIONS
+  const searchable = forceSearch || (others?.length ?? 0) > 0 || options.length >= SEARCH_MIN_OPTIONS
   const selectedOption = options.find((o) => o.value === value)
   const selectedOther = others?.find((o) => o.value === value)
   const display = displayValue || (selectedOption ? (selectedOption.short ?? selectedOption.label) : selectedOther?.label)
 
   const { items, hidden } = useMemo(() => {
     const typed = query.trim()
-    const tokens = normalize(typed).split(/\s+/).filter(Boolean)
+    const search = normalize(typed)
+    const tokens = search.split(/\s+/).filter(Boolean)
+    // Primero las que empiezan por lo escrito o cuyo código es justo eso ("m" → Masculino antes que
+    // Femenino), sin mezclar los grupos (Profesiones / Oficios).
+    const groupOrder = new Map<string, number>()
+    for (const o of options) if (!groupOrder.has(o.group ?? '')) groupOrder.set(o.group ?? '', groupOrder.size)
+    const rank = (o: SearchableOption) =>
+      normalize(o.label).startsWith(search) || normalize(o.short ?? '').startsWith(search) || normalize(o.keywords ?? '') === search
+        ? 0
+        : 1
     const matches =
       tokens.length === 0
         ? options
-        : options.filter((o) => {
-            const text = normalize(`${o.label} ${o.short ?? ''} ${o.keywords ?? ''} ${o.group ?? ''}`)
-            return tokens.every((t) => text.includes(t))
-          })
+        : options
+            .filter((o) => {
+              const text = normalize(`${o.label} ${o.short ?? ''} ${o.keywords ?? ''} ${o.group ?? ''}`)
+              return tokens.every((t) => text.includes(t))
+            })
+            .map((option, index) => ({ option, index }))
+            .sort(
+              (a, b) =>
+                groupOrder.get(a.option.group ?? '')! - groupOrder.get(b.option.group ?? '')! ||
+                rank(a.option) - rank(b.option) ||
+                a.index - b.index,
+            )
+            .map(({ option }) => option)
     const exact = matches.some((o) => normalize(o.label) === normalize(typed) || normalize(o.short ?? '') === normalize(typed))
 
     const list: Item[] = []

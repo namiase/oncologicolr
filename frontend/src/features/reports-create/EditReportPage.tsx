@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import { ArrowLeft, FileX, Lock, Pencil } from 'lucide-react'
+import { ArrowLeft, FileX, History, Lock } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/Button'
 import { Card, EmptyState, PageHeader, Spinner } from '@/components/ui/Feedback'
@@ -10,13 +10,13 @@ import { usePermissions } from '@/features/auth/usePermissions'
 import { getErrorMessage } from '@/lib/errors'
 import { MenuCodes } from '@/types/api'
 import { ReportForm } from './ReportForm'
+import { ReportHistoryDialog } from './ReportHistoryDialog'
 import { reportsApi, useReportContext, type SocialReport } from './reportsApi'
-import { SavedReportPanel } from './SavedReportPanel'
-import { useReportDownload } from './useReportDownload'
 
-const LIST_PATH = '/informes/nuevo?vista=informes'
+/** Editar se abre desde Entrevista preliminar → Consultar (Informes registrados) o desde el informe. */
+const LIST_PATH = '/informes'
 
-/** Corrige un informe guardado y vuelve a descargar su PDF. */
+/** Corrige un informe guardado. Al guardar se vuelve al informe, que se muestra en el sistema. */
 export function EditReportPage() {
   const { id = '' } = useParams()
   const navigate = useNavigate()
@@ -29,8 +29,7 @@ export function EditReportPage() {
     enabled: canUpdate && Boolean(id),
     retry: (count, error) => !(isAxiosError(error) && error.response?.status === 404) && count < 2,
   })
-  const [saved, setSaved] = useState<SocialReport | null>(null)
-  const pdf = useReportDownload()
+  const [showHistory, setShowHistory] = useState(false)
 
   const back = (
     <Button variant="secondary" icon={<ArrowLeft className="size-4" />} onClick={() => navigate(LIST_PATH)}>
@@ -65,10 +64,10 @@ export function EditReportPage() {
   const onSaved = async (updated: SocialReport) => {
     queryClient.setQueryData(['social-reports', 'detail', id], updated)
     void queryClient.invalidateQueries({ queryKey: ['social-reports', 'list'] })
-    setSaved(updated)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    void queryClient.invalidateQueries({ queryKey: ['social-reports', 'history', id] })
+    void queryClient.invalidateQueries({ queryKey: ['social-reports', 'pdf', id] })
     toast.success('Cambios guardados.')
-    await pdf.download(updated, 'Los cambios se guardaron, pero no se pudo descargar el PDF.')
+    navigate(`/informes/${id}`)
   }
 
   const current = report.data
@@ -78,24 +77,17 @@ export function EditReportPage() {
       <PageHeader
         title="Editar informe"
         description={`${current.lastNames}, ${current.firstNames} · Historia clínica ${current.medicalRecordNumber}`}
-        actions={back}
-      />
-      {saved ? (
-        <SavedReportPanel
-          report={saved}
-          title="Cambios guardados"
-          downloading={pdf.downloadingId === saved.id}
-          onDownload={() => void pdf.download(saved)}
-          actions={
-            <Button icon={<Pencil className="size-4" />} onClick={() => setSaved(null)}>
-              Seguir editando
+        actions={
+          <>
+            <Button variant="secondary" icon={<History className="size-4" />} onClick={() => setShowHistory(true)}>
+              Historial
             </Button>
-          }
-        />
-      ) : (
-        <ReportForm key={current.updatedAt ?? current.createdAt} mode="edit" context={context.data} initial={current} onSaved={onSaved} />
-      )}
-      {pdf.dialog}
+            {back}
+          </>
+        }
+      />
+      <ReportForm key={current.updatedAt ?? current.createdAt} mode="edit" context={context.data} initial={current} onSaved={onSaved} />
+      {showHistory && <ReportHistoryDialog reportId={id} onClose={() => setShowHistory(false)} />}
     </>
   )
 }

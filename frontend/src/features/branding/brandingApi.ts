@@ -6,6 +6,8 @@ export interface Branding {
   logoUrl: string | null
   /** Membrete de los informes impresos (encabezado oficial). */
   reportHeaderUrl: string | null
+  /** Nombre que encabeza los informes impresos; null: el de la empresa. */
+  reportInstitutionName: string | null
 }
 
 export const DEFAULT_LOGO = '/logo-default.svg'
@@ -14,6 +16,7 @@ export const brandingApi = {
   get: async () => (await api.get<Branding>('/settings/branding')).data,
   update: async (data: {
     companyName: string
+    reportInstitutionName: string
     logo?: File | null
     removeLogo?: boolean
     reportHeader?: File | null
@@ -21,6 +24,7 @@ export const brandingApi = {
   }) => {
     const form = new FormData()
     form.append('companyName', data.companyName)
+    form.append('reportInstitutionName', data.reportInstitutionName)
     if (data.logo) form.append('logo', data.logo)
     if (data.removeLogo) form.append('removeLogo', 'true')
     if (data.reportHeader) form.append('reportHeader', data.reportHeader)

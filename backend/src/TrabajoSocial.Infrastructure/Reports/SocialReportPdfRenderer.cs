@@ -19,7 +19,7 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
 
         using var document = new PdfDocument();
         document.Info.Title = $"Entrevista preliminar - HC {model.MedicalRecordNumber}";
-        document.Info.Author = model.SocialWorkerName;
+        document.Info.Author = model.SocialWorkerName ?? string.Empty;
         document.Info.Creator = "TrabajoSocial";
 
         var first = document.AddPage();
@@ -295,7 +295,7 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
         {
             var y = Layout.MarginTop;
             var titleFont = canvas.Font(11.5, bold: true);
-            var company = m.CompanyName.Trim().ToUpperInvariant();
+            var company = m.InstitutionName.Trim().ToUpperInvariant();
 
             using var header = canvas.LoadImage(m.HeaderImage);
             if (header is not null)
@@ -355,14 +355,10 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
                     new FieldCell("Estado:", m.BirthState, 0.28)
                 ]),
                 new([
-                    new FieldCell("Municipio:", m.BirthMunicipality, 0.36),
-                    new FieldCell("Fecha de Nacimiento:", m.BirthDate, 0.38),
-                    new FieldCell("Edad:", m.Age, 0.26)
+                    new FieldCell("Fecha de Nacimiento:", m.BirthDate, 0.55),
+                    new FieldCell("Edad:", m.Age, 0.45)
                 ]),
-                new([
-                    new OptionsCell("Sexo:", m.Gender, 0.30),
-                    new FieldCell("Raza:", m.Race, 0.70)
-                ]),
+                new([new OptionsCell("Sexo:", m.Gender, 1)]),
                 new([new OptionsCell("Estado Civil:", m.MaritalStatus, 1)]),
                 new([
                     new FieldCell("Grado de Instrucción:", m.EducationLevel, 0.50),
@@ -374,12 +370,9 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
 
             rows.Add(new Row([new HeadingCell("Seguridad Social:", 1, Centered: false)], 0.8));
             rows.Add(new Row([
-                new OptionsCell("IVSS:", m.Ivss, 0.25),
-                new FieldCell("IPASME:", m.Ipasme, 0.13),
-                new FieldCell("PÓLIZA:", m.InsurancePolicy, 0.31),
-                new FieldCell("OTROS:", m.OtherSocialSecurity, 0.31)
+                new OptionsCell("IVSS:", m.Ivss, 0.30),
+                new FieldCell("OTROS:", m.OtherSocialSecurity, 0.70)
             ]));
-            rows.Add(new Row([new FieldCell("Referido Por:", m.ReferredBy, 1)]));
             rows.Add(new Row([new FieldCell("Lugar de Trabajo:", m.Workplace, 1)]));
             rows.AddRange(Wrapped("Dirección:", m.WorkAddress, trailing: null));
             rows.Add(new Row([
@@ -387,19 +380,16 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
                 new FieldCell("Horario:", m.WorkSchedule, 0.54)
             ]));
 
-            rows.Add(new Row([
-                new OptionsCell("Paciente de Pediatría:", [new PrintOption("Sí", m.IsPediatric), new PrintOption("No", !m.IsPediatric)], 1)
-            ]));
-            rows.Add(new Row([
-                new FieldCell("Representante:", m.GuardianFullName, 0.50),
-                new FieldCell("C.I.:", m.GuardianIdentityCard, 0.22),
-                new FieldCell("Parentesco:", m.GuardianKinship, 0.28)
-            ]));
-
             rows.AddRange(Wrapped(
                 "Dirección de Familiares y/o conocidos en el Distrito Capital o en su Localidad:", m.ContactAddress, trailing: null));
-            rows.Add(new Row([new FieldCell("Apellidos y Nombres:", m.ContactFullName, 1)]));
-            rows.AddRange(Wrapped("Teléfonos y Parentesco:", m.ContactPhoneAndKinship, trailing: null));
+            // Cada familiar o conocido, con sus dos líneas del papel; sin ninguno, un bloque en blanco.
+            IReadOnlyList<PrintContact> contacts = m.Contacts.Count > 0 ? m.Contacts : [new PrintContact(null, null)];
+            foreach (var contact in contacts)
+            {
+                rows.Add(new Row([new FieldCell("Apellidos y Nombres:", contact.FullName, 1)]));
+                rows.Add(new Row([new FieldCell("Teléfonos y Parentesco:", contact.PhonesAndKinship, 1)]));
+            }
+
             return rows;
         }
 
@@ -548,14 +538,16 @@ internal sealed class SocialReportPdfRenderer : ISocialReportPdfRenderer
     {
         private const double SignatureHeight = 112;
 
-        /// <summary>Altura relativa de cada área, proporcional a su límite de caracteres.</summary>
+        /// <summary>
+        /// Las áreas en el orden del formulario. La altura de cada una es relativa y proporcional a
+        /// su límite de caracteres; entre todas reparten la hoja.
+        /// </summary>
         private (string Label, string? Text, double Weight)[] Sections =>
         [
-            ("Área Médico Social:", m.MedicalSocialArea, 0.14),
-            ("Área Psico-Social:", m.PsychosocialArea, 0.18),
             ("Área Social-Económica:", m.SocioeconomicArea, 0.25),
             ("Área Físico Ambiental:", m.PhysicalEnvironmentArea, 0.18),
-            ("Diagnóstico Clínico:", m.ClinicalDiagnosis, 0.08),
+            ("Área Psico-Social:", m.PsychosocialArea, 0.18),
+            ("Área Médico Social:", m.MedicalSocialArea, 0.14),
             ("Servicios a que Refieren:", m.ReferralServices, 0.07),
             ("Observaciones:", m.Observations, 0.10)
         ];

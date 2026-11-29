@@ -62,6 +62,7 @@ function CompanySettingsForm({ initial }: { initial: Branding }) {
   const queryClient = useQueryClient()
   const { canUpdate } = usePermissions(MenuCodes.CompanySettings)
   const [companyName, setCompanyName] = useState(initial.companyName)
+  const [institutionName, setInstitutionName] = useState(initial.reportInstitutionName ?? '')
   const logo = useImageChoice()
   const header = useImageChoice()
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -70,6 +71,7 @@ function CompanySettingsForm({ initial }: { initial: Branding }) {
     mutationFn: () =>
       brandingApi.update({
         companyName: companyName.trim(),
+        reportInstitutionName: institutionName.trim(),
         logo: logo.file,
         removeLogo: logo.remove,
         reportHeader: header.file,
@@ -118,7 +120,7 @@ function CompanySettingsForm({ initial }: { initial: Branding }) {
             label="Nombre de la empresa"
             required
             error={errors.companyName}
-            hint="También se imprime bajo el membrete de los informes."
+            hint="Se muestra en el menú lateral, en el inicio de sesión y en la pestaña del navegador."
           >
             <Input
               id="companyName"
@@ -128,6 +130,24 @@ function CompanySettingsForm({ initial }: { initial: Branding }) {
               invalid={Boolean(errors.companyName)}
               aria-describedby={errors.companyName ? 'companyName-error' : 'companyName-hint'}
               onChange={(e) => setCompanyName(e.target.value)}
+            />
+          </Field>
+
+          <Field
+            id="reportInstitutionName"
+            label="Nombre en los informes"
+            error={errors.reportInstitutionName}
+            hint="Encabeza los informes impresos, sobre «ENTREVISTA PRELIMINAR» (se imprime en mayúsculas). Si se deja vacío, se usa el nombre de la empresa."
+          >
+            <Input
+              id="reportInstitutionName"
+              value={institutionName}
+              maxLength={150}
+              disabled={!canUpdate}
+              placeholder={companyName.trim() || undefined}
+              invalid={Boolean(errors.reportInstitutionName)}
+              aria-describedby={errors.reportInstitutionName ? 'reportInstitutionName-error' : 'reportInstitutionName-hint'}
+              onChange={(e) => setInstitutionName(e.target.value)}
             />
           </Field>
 

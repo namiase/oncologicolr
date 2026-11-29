@@ -41,8 +41,18 @@ public sealed class AuthServiceTests
         Assert.Equal(30, result.IdleTimeoutMinutes);
         Assert.Equal(host.Time.Now.UtcDateTime.AddMinutes(30), result.RefreshTokenExpiresAt);
         Assert.Equal(RoleNames.Administrator, result.User.RoleName);
-        Assert.Equal([MenuCodes.Home, MenuCodes.CreateReport, MenuCodes.Configuration, MenuCodes.Reports],
+        Assert.Equal([MenuCodes.Home, MenuCodes.PreliminaryInterview, MenuCodes.Configuration, MenuCodes.ReportsGroup],
             result.User.Menus.Select(m => m.Code));
+        // "Entrevista preliminar" se despliega en Consultar y Crear.
+        var interview = result.User.Menus.Single(m => m.Code == MenuCodes.PreliminaryInterview);
+        Assert.Null(interview.Path);
+        Assert.Equal([("CONSULT_REPORTS", "/informes"), ("CREATE_REPORT", "/informes/nuevo")],
+            interview.Children.Select(c => (c.Code, c.Path)));
+        // "Reportes" se despliega en sus reportes; el de admisiones conserva el código REPORTS.
+        var reports = result.User.Menus.Single(m => m.Code == MenuCodes.ReportsGroup);
+        Assert.Null(reports.Path);
+        Assert.Equal([("REPORTS", "/reportes"), ("DAILY_CASES", "/reportes/relacion-diaria")],
+            reports.Children.Select(c => (c.Code, c.Path)));
 
         var session = await SingleSession(host);
         Assert.Equal("127.0.0.1", session.IpAddress);

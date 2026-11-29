@@ -17,6 +17,8 @@
     <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.19.2" />
     <!-- PDF de los informes. Licencia MIT. -->
     <PackageVersion Include="PDFsharp" Version="6.2.4" />
+    <!-- Excel del reporte de admisiones. Licencia MIT. -->
+    <PackageVersion Include="ClosedXML" Version="0.105.1" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.0.0" />
   </ItemGroup>
   <ItemGroup Label="Tests">

@@ -72,13 +72,23 @@ export interface AuthResponse {
 /** Códigos de menú definidos en el backend (MenuCodes). */
 export const MenuCodes = {
   Home: 'HOME',
+  /** Grupo "Entrevista preliminar" (sin ruta): se despliega en Consultar y Crear. */
+  PreliminaryInterview: 'PRELIMINARY_INTERVIEW',
+  /** Informes registrados: lista, detalle y PDF. */
+  ConsultReports: 'CONSULT_REPORTS',
+  /** Nueva entrevista; también rige editarla. */
   CreateReport: 'CREATE_REPORT',
   Configuration: 'CONFIGURATION',
   MasterTables: 'MASTER_TABLES',
   SocialWorkers: 'SOCIAL_WORKERS',
   Users: 'USERS',
   CompanySettings: 'COMPANY_SETTINGS',
+  /** Grupo "Reportes" (sin ruta): se despliega en sus reportes. */
+  ReportsGroup: 'REPORTS_GROUP',
+  /** Relación por vulnerabilidad (admisiones por género y edad). */
   Reports: 'REPORTS',
+  /** Relación diaria de casos atendidos en servicio de admisión. */
+  DailyCases: 'DAILY_CASES',
 } as const
 
 export type MenuCode = (typeof MenuCodes)[keyof typeof MenuCodes]

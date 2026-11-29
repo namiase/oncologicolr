@@ -2,15 +2,17 @@ import { useWatch, type Control } from 'react-hook-form'
 import { Check, CircleDot, TriangleAlert } from 'lucide-react'
 import { Card } from '@/components/ui/Feedback'
 import { cn } from '@/lib/cn'
-import { describeAge, type PhoneRow, type ReportForm } from './reportSchema'
+import { CONDITION_TYPES, describeAge, type ContactRow, type PhoneRow, type ReportForm } from './reportSchema'
 import { REPORT_STEPS, type StepState } from './reportSteps'
 
 interface ReportSummaryProps {
   control: Control<ReportForm>
   states: StepState[]
   onEdit: (step: number) => void
-  /** Texto del teléfono de un familiar ("0414-5551234 (Hermano(a))"); '' si la fila está vacía. */
+  /** Texto de un teléfono ("0414-5551234"); '' si la fila está vacía. */
   phoneLabel: (row: PhoneRow) => string
+  /** "Pérez, Rosa (Madre)"; '' si el familiar está vacío. */
+  contactLabel: (contact: ContactRow) => string
   /** Quién firma; null si se elige al descargar el PDF. */
   signer: string | null
   className?: string
@@ -29,13 +31,15 @@ const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean
  * "Lo que lleva el informe": lo ya llenado en cada paso, con Editar para volver a ese paso, y lo
  * que falta para poder guardar. Se actualiza mientras se escribe.
  */
-export function ReportSummary({ control, states, onEdit, phoneLabel, signer, className }: ReportSummaryProps) {
+export function ReportSummary({ control, states, onEdit, phoneLabel, contactLabel, signer, className }: ReportSummaryProps) {
   const v = useWatch({ control }) as ReportForm
 
-  const filledAreas = [v.medicalSocialArea, v.psychosocialArea, v.socioeconomicArea, v.physicalEnvironmentArea].filter(
+  const filledAreas = [v.socioeconomicArea, v.physicalEnvironmentArea, v.psychosocialArea, v.medicalSocialArea].filter(
     (text) => text?.trim(),
   ).length
-  const firstContactPhone = (v.contactPhones ?? []).map(phoneLabel).find(Boolean)
+  const contacts = v.contacts ?? []
+  const relatives = contacts.map(contactLabel).filter(Boolean)
+  const firstContactPhone = contacts.flatMap((contact) => contact.phones ?? []).map(phoneLabel).find(Boolean)
 
   const blocks: { step: number; rows: [string, string | null | undefined][] }[] = [
     {
@@ -49,15 +53,14 @@ export function ReportSummary({ control, states, onEdit, phoneLabel, signer, cla
     {
       step: 1,
       rows: [
-        ['Seguridad', `IVSS ${yesNo(v.hasIvss)} · IPASME ${yesNo(v.hasIpasme)}`],
+        ['Seguridad', joined(`IVSS ${yesNo(v.hasIvss)}`, v.otherSocialSecurity?.trim())],
         ['Trabajo', v.workplace],
       ],
     },
     {
       step: 2,
       rows: [
-        ...(v.isPediatric ? [['Representante', v.guardianFullName] as [string, string]] : []),
-        ['Contacto', v.contactFullName],
+        ['Familiares', relatives.join(' · ')],
         ['Teléfono', firstContactPhone],
       ],
     },
@@ -65,7 +68,7 @@ export function ReportSummary({ control, states, onEdit, phoneLabel, signer, cla
       step: 3,
       rows: [
         ['Áreas', `${filledAreas} de 4 con texto`],
-        ['Diagnóstico', v.clinicalDiagnosis?.trim() ? 'Escrito' : ''],
+        ['Condición', CONDITION_TYPES.find((option) => option.value === v.conditionType)?.label],
         ['Firma', signer ?? 'Se elige al descargar el PDF'],
       ],
     },
@@ -76,7 +79,9 @@ export function ReportSummary({ control, states, onEdit, phoneLabel, signer, cla
     !v.admissionDate && 'Fecha de ingreso',
     !v.lastNames?.trim() && 'Apellidos',
     !v.firstNames?.trim() && 'Nombres',
-    v.isPediatric && !v.guardianFullName?.trim() && 'Representante',
+    !v.birthDate && 'Fecha de nacimiento',
+    !v.genderId && 'Sexo',
+    !v.conditionType && 'Tipo de condición',
   ].filter(Boolean) as string[]
   const stepsWithErrors = REPORT_STEPS.filter((_, index) => states[index] === 'error').map((step) => step.title)
   const reviewed = states.filter((state) => state === 'done').length

@@ -31,11 +31,12 @@ const currentYear = new Date().getFullYear()
 const schema = z.object({
   firstNames: z.string().trim().min(1, 'Los nombres son obligatorios.').max(100, 'Máximo 100 caracteres.'),
   lastNames: z.string().trim().min(1, 'Los apellidos son obligatorios.').max(100, 'Máximo 100 caracteres.'),
+  // La nacionalidad (V/E) se elige en la lista y el número se escribe aparte: el valor llega como "V-12345678".
   identityCard: z
     .string()
     .trim()
     .min(1, 'La cédula es obligatoria.')
-    .refine((v) => /^[VE]\d{5,9}$/i.test(v.replace(/[.\s-]/g, '')), 'Formato inválido. Ejemplo: V-12345678.'),
+    .refine((v) => /^[VE]-\d{5,9}$/.test(v), 'El número de cédula tiene de 5 a 9 dígitos.'),
   antsRegistrationNumber: z
     .string()
     .trim()
@@ -87,9 +88,9 @@ export const socialWorkerResource: CrudResource<SocialWorker, SocialWorkerForm> 
     },
   ],
   fields: [
-    { name: 'firstNames', label: 'Nombres', type: 'text', required: true, maxLength: 100 },
-    { name: 'lastNames', label: 'Apellidos', type: 'text', required: true, maxLength: 100 },
-    { name: 'identityCard', label: 'Cédula de identidad', type: 'text', required: true, maxLength: 15, placeholder: 'V-12345678' },
+    { name: 'firstNames', label: 'Nombres', type: 'text', required: true, maxLength: 100, textCase: 'name' },
+    { name: 'lastNames', label: 'Apellidos', type: 'text', required: true, maxLength: 100, textCase: 'name' },
+    { name: 'identityCard', label: 'Cédula de identidad', type: 'identityCard', required: true },
     { name: 'antsRegistrationNumber', label: 'N° de registro ANTS', type: 'text', required: true, maxLength: 30 },
     {
       name: 'socialWorkersAssociation',
@@ -98,6 +99,7 @@ export const socialWorkerResource: CrudResource<SocialWorker, SocialWorkerForm> 
       required: true,
       maxLength: 200,
       fullWidth: true,
+      textCase: 'sentence',
       placeholder: 'Colegio de Trabajadores Sociales del Distrito Capital',
     },
     { name: 'graduationYear', label: 'Año de grado', type: 'number', required: true, placeholder: String(currentYear) },

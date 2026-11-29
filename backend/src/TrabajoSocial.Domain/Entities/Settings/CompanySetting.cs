@@ -7,6 +7,13 @@ public class CompanySetting : BaseEntity
 {
     public string CompanyName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Nombre de la institución que encabeza los informes impresos ("Instituto de Oncología Dr. Luis
+    /// Razetti"). Es aparte del nombre de la empresa, que se muestra en el menú y el inicio de sesión.
+    /// Vacío: el informe usa el nombre de la empresa.
+    /// </summary>
+    public string? ReportInstitutionName { get; set; }
+
     /// <summary>Ruta pública relativa del logo, p. ej. /uploads/branding/logo-20261116.png</summary>
     public string? LogoPath { get; set; }
 

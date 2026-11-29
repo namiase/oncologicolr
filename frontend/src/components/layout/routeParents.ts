@@ -8,7 +8,11 @@ interface RouteParent {
   title: string
 }
 
-const ROUTE_PARENTS: RouteParent[] = [{ pattern: /^\/informes\/[^/]+\/editar$/, parent: '/informes/nuevo', title: 'Editar informe' }]
+// Ver y editar un informe pertenecen a "Consultar" (se llega desde Informes registrados o al guardar).
+const ROUTE_PARENTS: RouteParent[] = [
+  { pattern: /^\/informes\/[^/]+\/editar$/, parent: '/informes', title: 'Editar informe' },
+  { pattern: /^\/informes\/(?!nuevo$)[^/]+$/, parent: '/informes', title: 'Ver informe' },
+]
 
 export const routeParentOf = (pathname: string) => ROUTE_PARENTS.find((route) => route.pattern.test(pathname))
 

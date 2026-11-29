@@ -1,6 +1,13 @@
 import { z } from 'zod'
 import type { OtherOption, SearchableOption } from '@/components/ui/SearchableSelect'
-import type { SocialReport, SocialReportPayload, SocialReportPhone, SocialReportPhoneInput } from './reportsApi'
+import type {
+  SocialReport,
+  SocialReportContact,
+  SocialReportContactInput,
+  SocialReportPayload,
+  SocialReportPhone,
+  SocialReportPhoneInput,
+} from './reportsApi'
 
 /**
  * Longitudes máximas: garantizan que el PDF quepa en 2 hojas Carta.
@@ -12,21 +19,24 @@ export const LIMITS = {
   passportNumber: 30,
   birthPlace: 40,
   address: 180,
+  /** Localidad donde vive: columna de la relación diaria de casos. */
+  locality: 40,
   socialSecurity: 30,
   fullLine: 100,
   workSchedule: 60,
-  guardianName: 50,
   phoneNumber: 7,
   patientPhones: 4,
   workPhones: 2,
-  contactPhones: 6,
+  /** Teléfonos de cada familiar o conocido. */
+  contactPhones: 3,
+  /** Familiares o conocidos: cada uno ocupa dos líneas de la hoja 1. */
+  contacts: 3,
   otherValue: 40,
   otherKinship: 25,
-  medicalSocialArea: 700,
-  psychosocialArea: 1000,
   socioeconomicArea: 1500,
   physicalEnvironmentArea: 1000,
-  clinicalDiagnosis: 250,
+  psychosocialArea: 1000,
+  medicalSocialArea: 700,
   referralServices: 250,
   observations: 500,
 } as const
@@ -73,18 +83,24 @@ export const JOB_OTHER_OPTIONS: OtherOption[] = [
   { value: OTHER_OCCUPATION, label: 'Otro oficio', createLabel: (q) => `Agregar «${q}» como oficio` },
 ]
 
-/** Fila de teléfono del formulario ('' = vacío; areaCodeId/kinshipId = OTHER si se escribió uno nuevo). */
+/** Fila de teléfono del formulario ('' = vacío; areaCodeId = OTHER si se escribió un código nuevo). */
 export interface PhoneRow {
   areaCodeId: string
   areaCodeOther: string
   number: string
-  kinshipId: string
-  kinshipOther: string
 }
 
-export type PhoneListName = 'phones' | 'workPhones' | 'contactPhones'
+/** Familiar o conocido: apellidos y nombres, parentesco (OTHER si se escribió uno nuevo) y sus teléfonos. */
+export interface ContactRow {
+  fullName: string
+  kinshipId: string
+  kinshipOther: string
+  phones: PhoneRow[]
+}
 
-/** Valores del formulario: todo es texto ('' = vacío), salvo la casilla de pediatría y los teléfonos. */
+export type PhoneListName = 'phones' | 'workPhones' | `contacts.${number}.phones`
+
+/** Valores del formulario: todo es texto ('' = vacío), salvo los teléfonos y los familiares. */
 export interface ReportForm {
   medicalRecordNumber: string
   admissionDate: string
@@ -97,11 +113,8 @@ export interface ReportForm {
   birthPlace: string
   birthCountryId: string
   birthStateId: string
-  birthMunicipalityId: string
   birthDate: string
   genderId: string
-  raceId: string
-  raceOther: string
   maritalStatusId: string
   maritalStatusOther: string
   educationLevelId: string
@@ -110,32 +123,34 @@ export interface ReportForm {
   professionOrOccupation: string
   professionOrOccupationOther: string
   homeAddress: string
+  locality: string
   phones: PhoneRow[]
   hasIvss: '' | 'true' | 'false'
-  hasIpasme: '' | 'true' | 'false'
-  insurancePolicy: string
   otherSocialSecurity: string
-  referredBy: string
   workplace: string
   workAddress: string
   workPhones: PhoneRow[]
   workSchedule: string
-  isPediatric: boolean
-  guardianFullName: string
-  guardianIdentityCard: string
-  guardianKinshipId: string
-  guardianKinshipOther: string
   contactAddress: string
-  contactFullName: string
-  contactPhones: PhoneRow[]
-  medicalSocialArea: string
-  psychosocialArea: string
+  contacts: ContactRow[]
   socioeconomicArea: string
   physicalEnvironmentArea: string
-  clinicalDiagnosis: string
+  psychosocialArea: string
+  medicalSocialArea: string
   referralServices: string
   observations: string
+  /** Tipo de condición para el reporte de admisiones ('' = sin elegir). */
+  conditionType: '' | ConditionType
 }
+
+/** Tipo de condición: pobreza, pobreza extrema o no aplica (columnas P, PE y NA del reporte de admisiones). */
+export type ConditionType = 'P' | 'PE' | 'NA'
+
+export const CONDITION_TYPES: { value: ConditionType; label: string }[] = [
+  { value: 'P', label: 'Pobreza' },
+  { value: 'PE', label: 'Pobreza extrema' },
+  { value: 'NA', label: 'No aplica' },
+]
 
 // ---- Fechas (yyyy-mm-dd, sin zona horaria) ----
 
@@ -173,10 +188,6 @@ export function describeAge(birth: string, at: string): string | null {
   return days === 1 ? '1 día' : `${days} días`
 }
 
-/** Años cumplidos (null si falta una fecha). */
-export const ageInYears = (birth: string, at: string) =>
-  isDate(birth) && isDate(at) && birth <= at ? Math.floor(monthsBetween(birth, at) / 12) : null
-
 // ---- Validación ----
 
 const text = (max: number) => z.string().trim().max(max, `Máximo ${max} caracteres.`)
@@ -187,18 +198,21 @@ const IDENTITY_CARD = /^[VE]-\d{5,9}$/
 const AREA_CODE = /^0\d{3}$/
 const identityCard = pattern(15, IDENTITY_CARD, 'Cédula inválida. Ejemplo: V-12345678.')
 
-export const emptyPhone = (): PhoneRow => ({ areaCodeId: '', areaCodeOther: '', number: '', kinshipId: '', kinshipOther: '' })
+export const emptyPhone = (): PhoneRow => ({ areaCodeId: '', areaCodeOther: '', number: '' })
 
-const isBlankPhone = (row: PhoneRow) =>
-  !row.areaCodeId && !row.areaCodeOther.trim() && !row.number && !row.kinshipId && !row.kinshipOther.trim()
+export const emptyContact = (): ContactRow => ({ fullName: '', kinshipId: '', kinshipOther: '', phones: [emptyPhone()] })
+
+const isBlankPhone = (row: PhoneRow) => !row.areaCodeId && !row.areaCodeOther.trim() && !row.number
+
+/** Familiar sin ningún dato: no se guarda. */
+const isBlankContact = (row: ContactRow) =>
+  !row.fullName.trim() && !row.kinshipId && !row.kinshipOther.trim() && row.phones.every(isBlankPhone)
 
 const phoneRow = z
   .object({
     areaCodeId: z.string(),
     areaCodeOther: z.string().trim(),
     number: z.string(),
-    kinshipId: z.string(),
-    kinshipOther: z.string().trim(),
   })
   .superRefine((row, ctx) => {
     if (isBlankPhone(row)) return
@@ -207,25 +221,39 @@ const phoneRow = z
       ctx.addIssue({ code: 'custom', path: ['areaCodeOther'], message: 'Código de 4 dígitos que empieza por 0 (p. ej. 0261).' })
     }
     if (!/^\d{7}$/.test(row.number)) ctx.addIssue({ code: 'custom', path: ['number'], message: 'El número tiene 7 dígitos.' })
-    if (row.kinshipId === OTHER) {
-      if (!row.kinshipOther) ctx.addIssue({ code: 'custom', path: ['kinshipOther'], message: 'Escriba el parentesco.' })
-      else if (row.kinshipOther.length > LIMITS.otherKinship) {
-        ctx.addIssue({ code: 'custom', path: ['kinshipOther'], message: `Máximo ${LIMITS.otherKinship} caracteres.` })
-      }
-    }
   })
 
 const phoneList = (max: number) =>
   z.array(phoneRow).refine((rows) => rows.filter((r) => !isBlankPhone(r)).length <= max, `Máximo ${max} teléfonos.`)
 
+const contactRow = z
+  .object({
+    fullName: text(LIMITS.fullLine),
+    kinshipId: z.string(),
+    kinshipOther: z.string().trim(),
+    phones: phoneList(LIMITS.contactPhones),
+  })
+  .superRefine((row, ctx) => {
+    if (row.kinshipId !== OTHER) return
+    if (!row.kinshipOther) ctx.addIssue({ code: 'custom', path: ['kinshipOther'], message: 'Escriba el parentesco.' })
+    else if (row.kinshipOther.length > LIMITS.otherKinship) {
+      ctx.addIssue({ code: 'custom', path: ['kinshipOther'], message: `Máximo ${LIMITS.otherKinship} caracteres.` })
+    }
+  })
+
+const contactList = z
+  .array(contactRow)
+  .refine(
+    (rows) => rows.filter((row) => !isBlankContact(row)).length <= LIMITS.contacts,
+    `Máximo ${LIMITS.contacts} familiares o conocidos.`,
+  )
+
 /** Listas con "Otro": si se eligió, el texto es obligatorio. [campo de la lista, campo del texto, máximo]. */
 const CHOICES: [keyof ReportForm, keyof ReportForm, number][] = [
   ['religionId', 'religionOther', LIMITS.otherValue],
-  ['raceId', 'raceOther', LIMITS.otherValue],
   ['maritalStatusId', 'maritalStatusOther', LIMITS.otherValue],
   ['educationLevelId', 'educationLevelOther', LIMITS.otherValue],
   ['professionOrOccupation', 'professionOrOccupationOther', LIMITS.otherValue],
-  ['guardianKinshipId', 'guardianKinshipOther', LIMITS.otherKinship],
 ]
 
 export const isOther = (value: string) => value === OTHER || value === OTHER_PROFESSION || value === OTHER_OCCUPATION
@@ -243,11 +271,9 @@ export const reportSchema = z
     birthPlace: text(LIMITS.birthPlace),
     birthCountryId: z.string(),
     birthStateId: z.string(),
-    birthMunicipalityId: z.string(),
-    birthDate: z.string(),
-    genderId: z.string(),
-    raceId: z.string(),
-    raceOther: z.string().trim(),
+    // Sexo, fecha de nacimiento y tipo de condición: obligatorios para el reporte de admisiones.
+    birthDate: z.string().min(1, 'La fecha de nacimiento es obligatoria.'),
+    genderId: z.string().min(1, 'Seleccione el sexo.'),
     maritalStatusId: z.string(),
     maritalStatusOther: z.string().trim(),
     educationLevelId: z.string(),
@@ -255,31 +281,23 @@ export const reportSchema = z
     professionOrOccupation: z.string(),
     professionOrOccupationOther: z.string().trim(),
     homeAddress: text(LIMITS.address),
+    locality: text(LIMITS.locality),
     phones: phoneList(LIMITS.patientPhones),
     hasIvss: z.enum(['', 'true', 'false']),
-    hasIpasme: z.enum(['', 'true', 'false']),
-    insurancePolicy: text(LIMITS.socialSecurity),
     otherSocialSecurity: text(LIMITS.socialSecurity),
-    referredBy: text(LIMITS.fullLine),
     workplace: text(LIMITS.fullLine),
     workAddress: text(LIMITS.address),
     workPhones: phoneList(LIMITS.workPhones),
     workSchedule: text(LIMITS.workSchedule),
-    isPediatric: z.boolean(),
-    guardianFullName: text(LIMITS.guardianName),
-    guardianIdentityCard: identityCard,
-    guardianKinshipId: z.string(),
-    guardianKinshipOther: z.string().trim(),
     contactAddress: text(LIMITS.address),
-    contactFullName: text(LIMITS.fullLine),
-    contactPhones: phoneList(LIMITS.contactPhones),
-    medicalSocialArea: text(LIMITS.medicalSocialArea),
-    psychosocialArea: text(LIMITS.psychosocialArea),
+    contacts: contactList,
     socioeconomicArea: text(LIMITS.socioeconomicArea),
     physicalEnvironmentArea: text(LIMITS.physicalEnvironmentArea),
-    clinicalDiagnosis: text(LIMITS.clinicalDiagnosis),
+    psychosocialArea: text(LIMITS.psychosocialArea),
+    medicalSocialArea: text(LIMITS.medicalSocialArea),
     referralServices: text(LIMITS.referralServices),
     observations: text(LIMITS.observations),
+    conditionType: z.enum(['', 'P', 'PE', 'NA']).refine((value) => value !== '', 'Seleccione el tipo de condición.'),
   })
   .superRefine((form, ctx) => {
     if (form.admissionDate && form.admissionDate > todayISO()) {
@@ -292,12 +310,8 @@ export const reportSchema = z
         message: 'La fecha de nacimiento debe ser anterior a la fecha de ingreso.',
       })
     }
-    if (form.isPediatric && !form.guardianFullName) {
-      ctx.addIssue({ code: 'custom', path: ['guardianFullName'], message: 'Indique el representante del paciente.' })
-    }
     for (const [choice, other, max] of CHOICES) {
       if (!isOther(form[choice] as string)) continue
-      if (choice === 'guardianKinshipId' && !form.isPediatric) continue
       const value = form[other] as string
       if (!value) ctx.addIssue({ code: 'custom', path: [other], message: 'Escriba el valor nuevo.' })
       else if (value.length > max) ctx.addIssue({ code: 'custom', path: [other], message: `Máximo ${max} caracteres.` })
@@ -318,11 +332,8 @@ export const emptyReportForm = (): ReportForm => ({
   birthPlace: '',
   birthCountryId: '',
   birthStateId: '',
-  birthMunicipalityId: '',
   birthDate: '',
   genderId: '',
-  raceId: '',
-  raceOther: '',
   maritalStatusId: '',
   maritalStatusOther: '',
   educationLevelId: '',
@@ -330,31 +341,23 @@ export const emptyReportForm = (): ReportForm => ({
   professionOrOccupation: '',
   professionOrOccupationOther: '',
   homeAddress: '',
+  locality: '',
   phones: [emptyPhone()],
   hasIvss: '',
-  hasIpasme: '',
-  insurancePolicy: '',
   otherSocialSecurity: '',
-  referredBy: '',
   workplace: '',
   workAddress: '',
   workPhones: [emptyPhone()],
   workSchedule: '',
-  isPediatric: false,
-  guardianFullName: '',
-  guardianIdentityCard: '',
-  guardianKinshipId: '',
-  guardianKinshipOther: '',
   contactAddress: '',
-  contactFullName: '',
-  contactPhones: [emptyPhone()],
-  medicalSocialArea: '',
-  psychosocialArea: '',
+  contacts: [emptyContact()],
   socioeconomicArea: '',
   physicalEnvironmentArea: '',
-  clinicalDiagnosis: '',
+  psychosocialArea: '',
+  medicalSocialArea: '',
   referralServices: '',
   observations: '',
+  conditionType: '',
 })
 
 const yesNo = (value: boolean | null): ReportForm['hasIvss'] => (value === null ? '' : value ? 'true' : 'false')
@@ -364,7 +367,12 @@ const orNull = (value: string) => (value.trim() === '' ? null : value.trim())
 const toPhoneRows = (phones: SocialReportPhone[]): PhoneRow[] =>
   phones.length === 0
     ? [emptyPhone()]
-    : phones.map((p) => ({ areaCodeId: p.areaCodeId, areaCodeOther: '', number: p.number, kinshipId: p.kinshipId ?? '', kinshipOther: '' }))
+    : phones.map((p) => ({ areaCodeId: p.areaCodeId, areaCodeOther: '', number: p.number }))
+
+const toContactRows = (contacts: SocialReportContact[]): ContactRow[] =>
+  contacts.length === 0
+    ? [emptyContact()]
+    : contacts.map((c) => ({ fullName: c.fullName ?? '', kinshipId: c.kinshipId ?? '', kinshipOther: '', phones: toPhoneRows(c.phones) }))
 
 const toPhoneInputs = (rows: PhoneRow[]): SocialReportPhoneInput[] =>
   rows
@@ -373,8 +381,16 @@ const toPhoneInputs = (rows: PhoneRow[]): SocialReportPhoneInput[] =>
       areaCodeId: row.areaCodeId && row.areaCodeId !== OTHER ? row.areaCodeId : null,
       areaCodeOther: row.areaCodeId === OTHER ? orNull(row.areaCodeOther) : null,
       number: row.number,
+    }))
+
+const toContactInputs = (rows: ContactRow[]): SocialReportContactInput[] =>
+  rows
+    .filter((row) => !isBlankContact(row))
+    .map((row) => ({
+      fullName: orNull(row.fullName),
       kinshipId: row.kinshipId && row.kinshipId !== OTHER ? row.kinshipId : null,
       kinshipOther: row.kinshipId === OTHER ? orNull(row.kinshipOther) : null,
+      phones: toPhoneInputs(row.phones),
     }))
 
 /** Id de la lista (null si se eligió "Otro") y texto nuevo (solo si se eligió "Otro"). */
@@ -390,8 +406,6 @@ export function toReportForm(report: SocialReport): ReportForm {
   return {
     ...form,
     hasIvss: yesNo(report.hasIvss),
-    hasIpasme: yesNo(report.hasIpasme),
-    isPediatric: report.isPediatric,
     professionOrOccupation: report.professionId
       ? `p:${report.professionId}`
       : report.occupationId
@@ -399,16 +413,14 @@ export function toReportForm(report: SocialReport): ReportForm {
         : '',
     phones: toPhoneRows(report.phones),
     workPhones: toPhoneRows(report.workPhones),
-    contactPhones: toPhoneRows(report.contactPhones),
+    contacts: toContactRows(report.contacts),
   }
 }
 
 export function toPayload(form: ReportForm): SocialReportPayload {
   const religion = choice(form.religionId, form.religionOther)
-  const race = choice(form.raceId, form.raceOther)
   const maritalStatus = choice(form.maritalStatusId, form.maritalStatusOther)
   const educationLevel = choice(form.educationLevelId, form.educationLevelOther)
-  const guardianKinship = choice(form.guardianKinshipId, form.guardianKinshipOther)
   const job = form.professionOrOccupation
   const jobOther = orNull(form.professionOrOccupationOther)
 
@@ -424,11 +436,8 @@ export function toPayload(form: ReportForm): SocialReportPayload {
     birthPlace: orNull(form.birthPlace),
     birthCountryId: orNull(form.birthCountryId),
     birthStateId: orNull(form.birthStateId),
-    birthMunicipalityId: orNull(form.birthMunicipalityId),
     birthDate: orNull(form.birthDate),
     genderId: orNull(form.genderId),
-    raceId: race.id,
-    raceOther: race.other,
     maritalStatusId: maritalStatus.id,
     maritalStatusOther: maritalStatus.other,
     educationLevelId: educationLevel.id,
@@ -438,37 +447,29 @@ export function toPayload(form: ReportForm): SocialReportPayload {
     occupationId: job.startsWith('o:') && job !== OTHER_OCCUPATION ? job.slice(2) : null,
     occupationOther: job === OTHER_OCCUPATION ? jobOther : null,
     homeAddress: orNull(form.homeAddress),
+    locality: orNull(form.locality),
     phones: toPhoneInputs(form.phones),
     hasIvss: fromYesNo(form.hasIvss),
-    hasIpasme: fromYesNo(form.hasIpasme),
-    insurancePolicy: orNull(form.insurancePolicy),
     otherSocialSecurity: orNull(form.otherSocialSecurity),
-    referredBy: orNull(form.referredBy),
     workplace: orNull(form.workplace),
     workAddress: orNull(form.workAddress),
     workPhones: toPhoneInputs(form.workPhones),
     workSchedule: orNull(form.workSchedule),
-    isPediatric: form.isPediatric,
-    guardianFullName: orNull(form.guardianFullName),
-    guardianIdentityCard: orNull(form.guardianIdentityCard),
-    guardianKinshipId: guardianKinship.id,
-    guardianKinshipOther: guardianKinship.other,
     contactAddress: orNull(form.contactAddress),
-    contactFullName: orNull(form.contactFullName),
-    contactPhones: toPhoneInputs(form.contactPhones),
-    medicalSocialArea: orNull(form.medicalSocialArea),
-    psychosocialArea: orNull(form.psychosocialArea),
+    contacts: toContactInputs(form.contacts),
     socioeconomicArea: orNull(form.socioeconomicArea),
     physicalEnvironmentArea: orNull(form.physicalEnvironmentArea),
-    clinicalDiagnosis: orNull(form.clinicalDiagnosis),
+    psychosocialArea: orNull(form.psychosocialArea),
+    medicalSocialArea: orNull(form.medicalSocialArea),
     referralServices: orNull(form.referralServices),
     observations: orNull(form.observations),
+    conditionType: form.conditionType || null,
   }
 }
 
 /**
- * Campo del formulario al que corresponde un error de la API. Las claves de los teléfonos llegan
- * como "contactPhones[2].number" y en el formulario son "contactPhones.2.number".
+ * Campo del formulario al que corresponde un error de la API. Las claves llegan como
+ * "contacts[1].phones[2].number" y en el formulario son "contacts.1.phones.2.number".
  */
 export function formFieldOf(apiField: string): string {
   const aliases: Record<string, string> = {
@@ -478,13 +479,15 @@ export function formFieldOf(apiField: string): string {
     occupationOther: 'professionOrOccupationOther',
     phones: 'phones.root',
     workPhones: 'workPhones.root',
-    contactPhones: 'contactPhones.root',
+    contacts: 'contacts.root',
   }
-  // La validación automática del API escribe cada tramo en PascalCase ("ContactPhones[0].KinshipOther").
+  // La validación automática del API escribe cada tramo en PascalCase ("Contacts[0].KinshipOther").
   const path = apiField
     .replace(/\[(\d+)\]/g, '.$1')
     .split('.')
     .map((segment) => segment.charAt(0).toLowerCase() + segment.slice(1))
     .join('.')
+  // "Máximo N teléfonos" de un familiar: va a su lista ("contacts.0.phones.root").
+  if (/^contacts\.\d+\.phones$/.test(path)) return `${path}.root`
   return aliases[path] ?? path
 }

@@ -25,7 +25,7 @@ public sealed class TestHost : IAsyncDisposable
     public InMemoryFileStorage Files { get; } = new();
     public FixedTimeProvider Time { get; } = new(new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero));
 
-    private TestHost(bool loadReferenceData)
+    private TestHost(bool loadReferenceData, Action<IServiceCollection>? replaceServices)
     {
         connection = new SqliteConnection("DataSource=:memory:");
         connection.Open();
@@ -53,19 +53,30 @@ public sealed class TestHost : IAsyncDisposable
             options.UseSqlite(connection);
             TrabajoSocial.Infrastructure.DependencyInjection.ConfigureDbContext(options, sp);
         });
+        replaceServices?.Invoke(services);
 
-        provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        provider =services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
     }
 
     /// <param name="loadReferenceData">Carga países/estados/municipios y listas (más lento; solo donde se prueba).</param>
-    public static async Task<TestHost> CreateAsync(bool loadReferenceData = false)
+    /// <param name="replaceServices">Registra dobles de prueba (el último registro de un servicio es el que se usa).</param>
+    public static async Task<TestHost> CreateAsync(bool loadReferenceData = false, Action<IServiceCollection>? replaceServices = null)
     {
-        var host = new TestHost(loadReferenceData);
+        var host = new TestHost(loadReferenceData, replaceServices);
         await using var scope = host.CreateScope();
-        await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.EnsureCreatedAsync();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.Database.EnsureCreatedAsync();
         await host.SeedAsync();
+        host.FemaleGenderId = (await db.Genders.SingleAsync(g => g.Code == "F")).Id;
+        host.MaleGenderId = (await db.Genders.SingleAsync(g => g.Code == "M")).Id;
         return host;
     }
+
+    /// <summary>Sexo "F" sembrado (obligatorio en los informes).</summary>
+    public Guid FemaleGenderId { get; private set; }
+
+    /// <summary>Sexo "M" sembrado.</summary>
+    public Guid MaleGenderId { get; private set; }
 
     /// <summary>Ejecuta el seeder (equivale a un arranque del API).</summary>
     public Task SeedAsync() => RunAsync(sp => sp.GetRequiredService<DbSeeder>().SeedAsync());

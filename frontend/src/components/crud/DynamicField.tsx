@@ -1,8 +1,10 @@
 import { Controller, type Control, type FieldValues, type UseFormRegister, type FieldError } from 'react-hook-form'
 import { Field } from '@/components/ui/Field'
 import { describedBy } from '@/components/ui/fieldStyles'
+import { IdentityCardInput } from '@/components/ui/IdentityCardInput'
 import { Input, Textarea } from '@/components/ui/Input'
 import { SearchableSelect, type SearchableOption } from '@/components/ui/SearchableSelect'
+import { applyTextCase } from '@/lib/textCase'
 import type { FieldConfig, FormMode } from './types'
 import { useLookup, useStatuses } from './useCrudResource'
 
@@ -57,6 +59,25 @@ export function DynamicField<TForm extends FieldValues, TItem>({
     case 'number':
       control_ = <Input {...common} type="number" inputMode="numeric" placeholder={field.placeholder} {...register(field.name, { valueAsNumber: true })} />
       break
+    case 'identityCard':
+      control_ = (
+        <Controller
+          control={control}
+          name={field.name}
+          render={({ field: f }) => (
+            <IdentityCardInput
+              id={id}
+              ref={f.ref}
+              value={(f.value as string | undefined) ?? ''}
+              invalid={Boolean(message)}
+              describedBy={common['aria-describedby']}
+              onChange={f.onChange}
+              onBlur={f.onBlur}
+            />
+          )}
+        />
+      )
+      break
     case 'select':
     case 'lookup':
     case 'status':
@@ -81,6 +102,8 @@ export function DynamicField<TForm extends FieldValues, TItem>({
       break
     default: {
       const readOnly = mode === 'edit' && field.readOnlyOnEdit
+      const textCase = field.textCase
+      const registration = register(field.name)
       control_ = (
         <Input
           {...common}
@@ -90,7 +113,19 @@ export function DynamicField<TForm extends FieldValues, TItem>({
           autoComplete={field.autoComplete}
           readOnly={readOnly}
           className={readOnly ? 'bg-slate-50 text-slate-500' : undefined}
-          {...register(field.name)}
+          {...registration}
+          // Al salir del campo, la mayúscula inicial. El valor se cambia en la caja y se avisa al
+          // formulario con el mismo evento, como si se hubiera escrito así.
+          onBlur={(event) => {
+            if (textCase && !readOnly) {
+              const fixed = applyTextCase(event.target.value, textCase)
+              if (fixed !== event.target.value) {
+                event.target.value = fixed
+                void registration.onChange(event)
+              }
+            }
+            return registration.onBlur(event)
+          }}
         />
       )
     }

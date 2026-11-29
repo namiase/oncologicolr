@@ -822,6 +822,9 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasMaxLength(250)
                         .HasColumnType("nvarchar(250)");
 
+                    b.Property<int?>("ConditionType")
+                        .HasColumnType("int");
+
                     b.Property<string>("ContactAddress")
                         .HasMaxLength(180)
                         .HasColumnType("nvarchar(180)");
@@ -897,6 +900,10 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(60)
                         .HasColumnType("nvarchar(60)");
+
+                    b.Property<string>("Locality")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
 
                     b.Property<Guid?>("MaritalStatusId")
                         .HasColumnType("uniqueidentifier");
@@ -990,6 +997,8 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AdmissionDate");
+
                     b.HasIndex("BirthCountryId");
 
                     b.HasIndex("BirthMunicipalityId");
@@ -1025,6 +1034,102 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                     b.ToTable("SocialReports", "dbo");
                 });
 
+            modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Action")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ChangedFields")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("SocialReportId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("UserFullName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SocialReportId", "CreatedAt");
+
+                    b.ToTable("SocialReportChanges", "dbo");
+                });
+
+            modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportContact", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("FullName")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid?>("KinshipId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("SocialReportId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("KinshipId");
+
+                    b.HasIndex("SocialReportId", "SortOrder");
+
+                    b.ToTable("SocialReportContacts", "dbo");
+                });
+
             modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportPhone", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1032,6 +1137,9 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<Guid>("AreaCodeId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("ContactId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<DateTime>("CreatedAt")
@@ -1074,6 +1182,8 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AreaCodeId");
+
+                    b.HasIndex("ContactId");
 
                     b.HasIndex("KinshipId");
 
@@ -1492,6 +1602,10 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasMaxLength(300)
                         .HasColumnType("nvarchar(300)");
 
+                    b.Property<string>("ReportInstitutionName")
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
                     b.Property<DateTime?>("UpdatedAt")
                         .HasColumnType("datetime2");
 
@@ -1780,7 +1894,7 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasForeignKey("BirthCountryId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Municipality", "BirthMunicipality")
+                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Municipality", null)
                         .WithMany()
                         .HasForeignKey("BirthMunicipalityId")
                         .OnDelete(DeleteBehavior.Restrict);
@@ -1805,7 +1919,7 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasForeignKey("GenderId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Kinship", "GuardianKinship")
+                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Kinship", null)
                         .WithMany()
                         .HasForeignKey("GuardianKinshipId")
                         .OnDelete(DeleteBehavior.Restrict);
@@ -1825,7 +1939,7 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProfessionId")
                         .OnDelete(DeleteBehavior.Restrict);
 
-                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Race", "Race")
+                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Race", null)
                         .WithMany()
                         .HasForeignKey("RaceId")
                         .OnDelete(DeleteBehavior.Restrict);
@@ -1842,15 +1956,11 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
 
                     b.Navigation("BirthCountry");
 
-                    b.Navigation("BirthMunicipality");
-
                     b.Navigation("BirthState");
 
                     b.Navigation("EducationLevel");
 
                     b.Navigation("Gender");
-
-                    b.Navigation("GuardianKinship");
 
                     b.Navigation("MaritalStatus");
 
@@ -1858,11 +1968,38 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
 
                     b.Navigation("Profession");
 
-                    b.Navigation("Race");
-
                     b.Navigation("Religion");
 
                     b.Navigation("SocialWorker");
+                });
+
+            modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportChange", b =>
+                {
+                    b.HasOne("TrabajoSocial.Domain.Entities.Reports.SocialReport", "SocialReport")
+                        .WithMany()
+                        .HasForeignKey("SocialReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("SocialReport");
+                });
+
+            modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportContact", b =>
+                {
+                    b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Kinship", "Kinship")
+                        .WithMany()
+                        .HasForeignKey("KinshipId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TrabajoSocial.Domain.Entities.Reports.SocialReport", "SocialReport")
+                        .WithMany("Contacts")
+                        .HasForeignKey("SocialReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Kinship");
+
+                    b.Navigation("SocialReport");
                 });
 
             modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportPhone", b =>
@@ -1872,6 +2009,11 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .HasForeignKey("AreaCodeId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("TrabajoSocial.Domain.Entities.Reports.SocialReportContact", "Contact")
+                        .WithMany("Phones")
+                        .HasForeignKey("ContactId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("TrabajoSocial.Domain.Entities.Catalogs.Kinship", "Kinship")
                         .WithMany()
@@ -1885,6 +2027,8 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("AreaCode");
+
+                    b.Navigation("Contact");
 
                     b.Navigation("Kinship");
 
@@ -2017,6 +2161,13 @@ namespace TrabajoSocial.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReport", b =>
+                {
+                    b.Navigation("Contacts");
+
+                    b.Navigation("Phones");
+                });
+
+            modelBuilder.Entity("TrabajoSocial.Domain.Entities.Reports.SocialReportContact", b =>
                 {
                     b.Navigation("Phones");
                 });

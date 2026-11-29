@@ -18,13 +18,28 @@ namespace TrabajoSocial.Application.Reports;
 public interface ISocialReportService
 {
     Task<SocialReportContextDto> GetContextAsync(CancellationToken ct = default);
-    Task<PagedResult<SocialReportListItemDto>> GetPagedAsync(PagedQuery query, CancellationToken ct = default);
+    Task<PagedResult<SocialReportListItemDto>> GetPagedAsync(SocialReportListQuery query, CancellationToken ct = default);
     Task<SocialReportDto?> GetByIdAsync(Guid id, CancellationToken ct = default);
     Task<SocialReportDto> CreateAsync(SocialReportUpsertDto dto, CancellationToken ct = default);
     Task<SocialReportDto> UpdateAsync(Guid id, SocialReportUpsertDto dto, CancellationToken ct = default);
 
     /// <param name="signerId">Solo administradores: otra trabajadora social para la firma del PDF.</param>
     Task<SocialReportFile> GetPdfAsync(Guid id, Guid? signerId = null, CancellationToken ct = default);
+
+    /// <summary>Cada vez que se guardó el informe (creación y ediciones), del más reciente al más antiguo.</summary>
+    Task<IReadOnlyList<SocialReportChangeDto>> GetHistoryAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>Reporte de admisiones por género y edad, por día de ingreso.</summary>
+    Task<AdmissionReportDto> GetAdmissionReportAsync(AdmissionReportQuery query, CancellationToken ct = default);
+
+    /// <param name="format">"pdf" o "xlsx".</param>
+    Task<ReportFile> GetAdmissionReportFileAsync(AdmissionReportQuery query, string format, CancellationToken ct = default);
+
+    /// <summary>Relación diaria de casos atendidos en servicio de admisión (un día de ingreso).</summary>
+    Task<DailyCasesReportDto> GetDailyCasesAsync(DailyCasesQuery query, CancellationToken ct = default);
+
+    /// <param name="format">"pdf" (Carta vertical) o "xlsx".</param>
+    Task<ReportFile> GetDailyCasesFileAsync(DailyCasesQuery query, string format, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -35,6 +50,8 @@ public interface ISocialReportService
 public sealed partial class SocialReportService(
     IRepository<SocialReport> reports,
     IRepository<SocialReportPhone> phones,
+    IRepository<SocialReportContact> contacts,
+    IRepository<SocialReportChange> changes,
     IRepository<SocialWorker> socialWorkers,
     IRepository<User> users,
     IRepository<CompanySetting> settings,
@@ -42,6 +59,8 @@ public sealed partial class SocialReportService(
     ICurrentUserService currentUser,
     IFileStorage fileStorage,
     ISocialReportPdfRenderer pdfRenderer,
+    IAdmissionReportRenderer admissionRenderer,
+    IDailyCasesReportRenderer dailyCasesRenderer,
     IUnitOfWork unitOfWork,
     TimeProvider time) : ISocialReportService
 {
@@ -49,7 +68,7 @@ public sealed partial class SocialReportService(
     private static readonly DateOnly MinBirthDate = new(1900, 1, 1);
 
     /// <summary>Usuario que hace la petición.</summary>
-    private sealed record Actor(string Username, bool IsAdministrator, SocialWorkerSummaryDto? SocialWorker);
+    private sealed record Actor(string Username, string FullName, bool IsAdministrator, SocialWorkerSummaryDto? SocialWorker);
 
     /// <summary>Valor de una lista: un registro de la tabla maestra o un texto nuevo ("Otro").</summary>
     private sealed record Choice(Guid? Id, string? Other)
@@ -58,18 +77,16 @@ public sealed partial class SocialReportService(
     }
 
     /// <summary>Teléfono validado, antes de resolver los "Otro".</summary>
-    private sealed record PhoneDraft(Choice AreaCode, string Number, Choice Kinship);
+    private sealed record PhoneDraft(Choice AreaCode, string Number);
 
     /// <summary>Teléfono listo para guardar.</summary>
-    private sealed record PhoneRow(Guid AreaCodeId, string Number, Guid? KinshipId);
+    private sealed record PhoneRow(Guid AreaCodeId, string Number);
 
-    /// <summary>Campo y tamaño máximo de cada grupo de teléfonos.</summary>
-    private static readonly (ReportPhoneKind Kind, string Field, int Max, bool WithKinship)[] PhoneGroups =
-    [
-        (ReportPhoneKind.Patient, "phones", SocialReportLimits.PatientPhones, false),
-        (ReportPhoneKind.Work, "workPhones", SocialReportLimits.WorkPhones, false),
-        (ReportPhoneKind.Contact, "contactPhones", SocialReportLimits.ContactPhones, true)
-    ];
+    /// <summary>Familiar o conocido validado, antes de resolver los "Otro".</summary>
+    private sealed record ContactDraft(string? FullName, Choice Kinship, List<PhoneDraft> Phones);
+
+    /// <summary>Familiar o conocido listo para guardar.</summary>
+    private sealed record ContactRow(string? FullName, Guid? KinshipId, List<PhoneRow> Phones);
 
     public async Task<SocialReportContextDto> GetContextAsync(CancellationToken ct = default)
     {
@@ -77,8 +94,18 @@ public sealed partial class SocialReportService(
         return new SocialReportContextDto(actor.SocialWorker, actor.IsAdministrator);
     }
 
-    public async Task<PagedResult<SocialReportListItemDto>> GetPagedAsync(PagedQuery query, CancellationToken ct = default)
+    public async Task<PagedResult<SocialReportListItemDto>> GetPagedAsync(SocialReportListQuery query, CancellationToken ct = default)
     {
+        if (query.AdmissionFrom is { } from && query.AdmissionTo is { } to && to < from)
+        {
+            throw new ValidationException("admissionTo", "La fecha final debe ser igual o posterior a la inicial.");
+        }
+
+        if (query.CreatedFrom is { } createdFrom && query.CreatedTo is { } createdTo && createdTo <= createdFrom)
+        {
+            throw new ValidationException("createdTo", "La fecha final debe ser igual o posterior a la inicial.");
+        }
+
         var actor = await GetActorAsync(ct);
         var q = Visible(actor);
 
@@ -87,6 +114,29 @@ public sealed partial class SocialReportService(
             var s = query.Search.Trim();
             q = q.Where(r => r.MedicalRecordNumber.Contains(s) || r.LastNames.Contains(s)
                              || r.FirstNames.Contains(s) || (r.IdentityCard != null && r.IdentityCard.Contains(s)));
+        }
+
+        if (query.AdmissionFrom is { } admissionFrom)
+        {
+            q = q.Where(r => r.AdmissionDate >= admissionFrom);
+        }
+
+        if (query.AdmissionTo is { } admissionTo)
+        {
+            q = q.Where(r => r.AdmissionDate <= admissionTo);
+        }
+
+        // CreatedAt se guarda en UTC.
+        if (query.CreatedFrom is { } since)
+        {
+            var sinceUtc = since.UtcDateTime;
+            q = q.Where(r => r.CreatedAt >= sinceUtc);
+        }
+
+        if (query.CreatedTo is { } before)
+        {
+            var beforeUtc = before.UtcDateTime;
+            q = q.Where(r => r.CreatedAt < beforeUtc);
         }
 
         var desc = query.SortDesc;
@@ -123,6 +173,7 @@ public sealed partial class SocialReportService(
         var entity = new SocialReport();
         await ApplyAsync(entity, dto, actor, isNew: true, ct);
         await reports.AddAsync(entity, ct);
+        await RecordChangeAsync(entity, ReportChangeAction.Created, actor, changedFields: null, ct);
         await unitOfWork.SaveChangesAsync(ct);
         return (await GetAsync(entity.Id, actor, ct))!;
     }
@@ -135,9 +186,15 @@ public sealed partial class SocialReportService(
             throw NotFound();
         }
 
-        var entity = await reports.QueryTracked().Include(r => r.Phones).FirstOrDefaultAsync(r => r.Id == id, ct)
+        var entity = await reports.QueryTracked()
+                         .Include(r => r.Phones)
+                         .Include(r => r.Contacts)
+                         .FirstOrDefaultAsync(r => r.Id == id, ct)
                      ?? throw NotFound();
+        var before = Snapshot(entity);
         await ApplyAsync(entity, dto, actor, isNew: false, ct);
+        // Queda registrado quién guardó, a qué hora y qué campos cambió (vacío si guardó sin cambios).
+        await RecordChangeAsync(entity, ReportChangeAction.Updated, actor, ChangedFields(before, Snapshot(entity)), ct);
         await unitOfWork.SaveChangesAsync(ct);
         return (await GetAsync(id, actor, ct))!;
     }
@@ -153,25 +210,30 @@ public sealed partial class SocialReportService(
                 Religion = r.Religion!.Name,
                 BirthCountry = r.BirthCountry!.Name,
                 BirthState = r.BirthState!.Name,
-                BirthMunicipality = r.BirthMunicipality!.Name,
                 GenderCode = r.Gender!.Code,
                 GenderName = r.Gender!.Name,
-                Race = r.Race!.Name,
                 MaritalStatus = r.MaritalStatus!.Name,
                 EducationLevel = r.EducationLevel!.Name,
                 Profession = r.Profession!.Name,
                 Occupation = r.Occupation!.Name,
-                GuardianKinship = r.GuardianKinship!.Name,
                 Worker = r.SocialWorker,
                 Phones = r.Phones
-                    .Where(p => !p.IsDeleted)
+                    .Where(p => !p.IsDeleted && p.Kind != ReportPhoneKind.Contact)
                     .OrderBy(p => p.SortOrder)
-                    .Select(p => new
+                    .Select(p => new { p.Kind, Phone = (p.AreaCode.Code ?? p.AreaCode.Name) + "-" + p.Number })
+                    .ToList(),
+                Contacts = r.Contacts
+                    .Where(c => !c.IsDeleted)
+                    .OrderBy(c => c.SortOrder)
+                    .Select(c => new
                     {
-                        p.Kind,
-                        AreaCode = p.AreaCode.Code ?? p.AreaCode.Name,
-                        p.Number,
-                        Kinship = p.Kinship != null ? p.Kinship.Name : null
+                        c.FullName,
+                        Kinship = c.Kinship != null ? c.Kinship.Name : null,
+                        Phones = c.Phones
+                            .Where(p => !p.IsDeleted)
+                            .OrderBy(p => p.SortOrder)
+                            .Select(p => (p.AreaCode.Code ?? p.AreaCode.Name) + "-" + p.Number)
+                            .ToList()
                     })
                     .ToList()
             })
@@ -187,13 +249,13 @@ public sealed partial class SocialReportService(
                      ?? throw new ValidationException("socialWorkerId", "La trabajadora social seleccionada no existe.");
         }
 
-        // Código de área + número; en los de familiares, también el parentesco.
-        string? PhoneList(ReportPhoneKind kind) => Join(" / ", [
-            .. row.Phones.Where(p => p.Kind == kind)
-                .Select(p => p.Kinship is null || kind != ReportPhoneKind.Contact
-                    ? $"{p.AreaCode}-{p.Number}"
-                    : $"{p.AreaCode}-{p.Number} ({p.Kinship})")
-        ]);
+        // Código de área + número, separados por "/".
+        string? PhoneList(ReportPhoneKind kind) => Join(" / ", [.. row.Phones.Where(p => p.Kind == kind).Select(p => p.Phone)]);
+
+        // Cada familiar: sus teléfonos y, al final, el parentesco ("0414-1234567 / 0212-8701234 (Hermana)").
+        var contactLines = row.Contacts
+            .Select(c => new PrintContact(c.FullName, Join(" ", Join(" / ", [.. c.Phones]), c.Kinship is null ? null : $"({c.Kinship})")))
+            .ToList();
         var branding = await settings.Query().OrderBy(s => s.CreatedAt).FirstOrDefaultAsync(ct);
         var headerImage = branding?.ReportHeaderPath is { } headerPath ? await fileStorage.ReadAsync(headerPath, ct) : null;
         var logo = headerImage is null && branding?.LogoPath is { } logoPath ? await fileStorage.ReadAsync(logoPath, ct) : null;
@@ -204,7 +266,7 @@ public sealed partial class SocialReportService(
 
         var model = new SocialReportPrintModel
         {
-            CompanyName = branding?.CompanyName ?? string.Empty,
+            InstitutionName = InstitutionName(branding),
             HeaderImage = headerImage,
             Logo = logo,
 
@@ -219,11 +281,9 @@ public sealed partial class SocialReportService(
             BirthPlace = r.BirthPlace,
             BirthCountry = row.BirthCountry,
             BirthState = row.BirthState,
-            BirthMunicipality = row.BirthMunicipality,
             BirthDate = r.BirthDate is { } birth ? FormatDate(birth) : null,
             Age = r.BirthDate is { } b ? PatientAge.Describe(b, r.AdmissionDate) : null,
             Gender = Options(genders, r.GenderId, row.GenderCode ?? row.GenderName, g => g.Code ?? g.Name),
-            Race = row.Race,
             MaritalStatus = Options(maritalStatuses, r.MaritalStatusId, row.MaritalStatus, m => m.Name),
             EducationLevel = row.EducationLevel,
             ProfessionOrOccupation = row.Profession ?? row.Occupation,
@@ -231,30 +291,20 @@ public sealed partial class SocialReportService(
             Phones = PhoneList(ReportPhoneKind.Patient),
 
             Ivss = [new PrintOption("Sí", r.HasIvss == true), new PrintOption("No", r.HasIvss == false)],
-            Ipasme = YesNo(r.HasIpasme),
-            InsurancePolicy = r.InsurancePolicy,
             OtherSocialSecurity = r.OtherSocialSecurity,
-            ReferredBy = r.ReferredBy,
 
             Workplace = r.Workplace,
             WorkAddress = r.WorkAddress,
             WorkPhones = PhoneList(ReportPhoneKind.Work),
             WorkSchedule = r.WorkSchedule,
 
-            IsPediatric = r.IsPediatric,
-            GuardianFullName = r.GuardianFullName,
-            GuardianIdentityCard = r.GuardianIdentityCard,
-            GuardianKinship = row.GuardianKinship,
-
             ContactAddress = r.ContactAddress,
-            ContactFullName = r.ContactFullName,
-            ContactPhoneAndKinship = PhoneList(ReportPhoneKind.Contact),
+            Contacts = contactLines,
 
-            MedicalSocialArea = r.MedicalSocialArea,
-            PsychosocialArea = r.PsychosocialArea,
             SocioeconomicArea = r.SocioeconomicArea,
             PhysicalEnvironmentArea = r.PhysicalEnvironmentArea,
-            ClinicalDiagnosis = r.ClinicalDiagnosis,
+            PsychosocialArea = r.PsychosocialArea,
+            MedicalSocialArea = r.MedicalSocialArea,
             ReferralServices = r.ReferralServices,
             Observations = r.Observations,
 
@@ -277,6 +327,7 @@ public sealed partial class SocialReportService(
             .Select(u => new
             {
                 u.Username,
+                u.FullName,
                 IsAdministrator = u.Role.Name == RoleNames.Administrator,
                 WorkerId = u.SocialWorker != null && u.SocialWorker.StatusId == StatusIds.Active
                     ? u.SocialWorker.Id
@@ -291,7 +342,7 @@ public sealed partial class SocialReportService(
                     w.Id, w.FirstNames + " " + w.LastNames, w.IdentityCard, w.AntsRegistrationNumber, w.SocialWorkersAssociation))
                 .FirstOrDefaultAsync(ct)
             : null;
-        return new Actor(user.Username, user.IsAdministrator, worker);
+        return new Actor(user.Username, user.FullName, user.IsAdministrator, worker);
     }
 
     /// <summary>
@@ -325,52 +376,50 @@ public sealed partial class SocialReportService(
             BirthPlace = r.BirthPlace,
             BirthCountryId = r.BirthCountryId,
             BirthStateId = r.BirthStateId,
-            BirthMunicipalityId = r.BirthMunicipalityId,
             BirthDate = r.BirthDate,
             GenderId = r.GenderId,
-            RaceId = r.RaceId,
             MaritalStatusId = r.MaritalStatusId,
             EducationLevelId = r.EducationLevelId,
             ProfessionId = r.ProfessionId,
             OccupationId = r.OccupationId,
             HomeAddress = r.HomeAddress,
+            Locality = r.Locality,
             Phones = r.Phones
                 .Where(p => !p.IsDeleted && p.Kind == ReportPhoneKind.Patient)
                 .OrderBy(p => p.SortOrder)
-                .Select(p => new SocialReportPhoneDto(p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number, null, null))
+                .Select(p => new SocialReportPhoneDto(p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number))
                 .ToList(),
             HasIvss = r.HasIvss,
-            HasIpasme = r.HasIpasme,
-            InsurancePolicy = r.InsurancePolicy,
             OtherSocialSecurity = r.OtherSocialSecurity,
-            ReferredBy = r.ReferredBy,
             Workplace = r.Workplace,
             WorkAddress = r.WorkAddress,
             WorkPhones = r.Phones
                 .Where(p => !p.IsDeleted && p.Kind == ReportPhoneKind.Work)
                 .OrderBy(p => p.SortOrder)
-                .Select(p => new SocialReportPhoneDto(p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number, null, null))
+                .Select(p => new SocialReportPhoneDto(p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number))
                 .ToList(),
             WorkSchedule = r.WorkSchedule,
-            IsPediatric = r.IsPediatric,
-            GuardianFullName = r.GuardianFullName,
-            GuardianIdentityCard = r.GuardianIdentityCard,
-            GuardianKinshipId = r.GuardianKinshipId,
             ContactAddress = r.ContactAddress,
-            ContactFullName = r.ContactFullName,
-            ContactPhones = r.Phones
-                .Where(p => !p.IsDeleted && p.Kind == ReportPhoneKind.Contact)
-                .OrderBy(p => p.SortOrder)
-                .Select(p => new SocialReportPhoneDto(
-                    p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number, p.KinshipId, p.Kinship != null ? p.Kinship.Name : null))
+            Contacts = r.Contacts
+                .Where(c => !c.IsDeleted)
+                .OrderBy(c => c.SortOrder)
+                .Select(c => new SocialReportContactDto(
+                    c.FullName,
+                    c.KinshipId,
+                    c.Kinship != null ? c.Kinship.Name : null,
+                    c.Phones
+                        .Where(p => !p.IsDeleted)
+                        .OrderBy(p => p.SortOrder)
+                        .Select(p => new SocialReportPhoneDto(p.AreaCodeId, p.AreaCode.Code ?? p.AreaCode.Name, p.Number))
+                        .ToList()))
                 .ToList(),
-            MedicalSocialArea = r.MedicalSocialArea,
-            PsychosocialArea = r.PsychosocialArea,
             SocioeconomicArea = r.SocioeconomicArea,
             PhysicalEnvironmentArea = r.PhysicalEnvironmentArea,
-            ClinicalDiagnosis = r.ClinicalDiagnosis,
+            PsychosocialArea = r.PsychosocialArea,
+            MedicalSocialArea = r.MedicalSocialArea,
             ReferralServices = r.ReferralServices,
             Observations = r.Observations,
+            ConditionType = ConditionTypes.Code(r.ConditionType),
             SocialWorkerId = r.SocialWorkerId,
             SocialWorkerName = r.SocialWorker != null ? r.SocialWorker.FirstNames + " " + r.SocialWorker.LastNames : null,
             CreatedAt = r.CreatedAt,
@@ -385,8 +434,9 @@ public sealed partial class SocialReportService(
         var errors = new Dictionary<string, string[]>();
 
         var medicalRecordNumber = Clean(dto.MedicalRecordNumber);
-        var lastNames = Clean(dto.LastNames);
-        var firstNames = Clean(dto.FirstNames);
+        // Nombres y apellidos con mayúscula al inicio de cada palabra; los demás textos, en la primera letra.
+        var lastNames = TextCase.Name(Clean(dto.LastNames));
+        var firstNames = TextCase.Name(Clean(dto.FirstNames));
         if (medicalRecordNumber is null)
         {
             errors["medicalRecordNumber"] = ["El N° de historia clínica es obligatorio."];
@@ -414,26 +464,32 @@ public sealed partial class SocialReportService(
             errors["admissionDate"] = ["La fecha de ingreso no puede ser futura."];
         }
 
-        if (dto.BirthDate is { } birthDate && (birthDate < MinBirthDate || (dto.AdmissionDate is not null && birthDate > admission)))
+        // Sexo, fecha de nacimiento y tipo de condición son obligatorios: con ellos se arma el
+        // reporte de admisiones por género y edad.
+        if (dto.BirthDate is not { } birthDate)
+        {
+            errors["birthDate"] = ["La fecha de nacimiento es obligatoria."];
+        }
+        else if (birthDate < MinBirthDate || (dto.AdmissionDate is not null && birthDate > admission))
         {
             errors["birthDate"] = ["La fecha de nacimiento debe ser anterior a la fecha de ingreso."];
         }
 
-        var identityCard = NormalizeOptional(dto.IdentityCard, IdentityCards.Normalize, "identityCard", IdentityCards.FormatError, errors);
-
-        // Paciente de pediatría: los datos del representante solo se guardan si aplica.
-        var guardianFullName = dto.IsPediatric ? Clean(dto.GuardianFullName) : null;
-        var guardianIdentityCard = dto.IsPediatric
-            ? NormalizeOptional(dto.GuardianIdentityCard, IdentityCards.Normalize, "guardianIdentityCard", IdentityCards.FormatError, errors)
-            : null;
-        if (dto.IsPediatric && guardianFullName is null)
+        if (dto.GenderId is null)
         {
-            errors["guardianFullName"] = ["Indique el representante del paciente de pediatría."];
+            errors["genderId"] = ["Seleccione el sexo."];
         }
+
+        var conditionType = ConditionTypes.FromCode(dto.ConditionType);
+        if (conditionType is null)
+        {
+            errors["conditionType"] = ["Seleccione el tipo de condición: pobreza (P), pobreza extrema (PE) o no aplica (NA)."];
+        }
+
+        var identityCard = NormalizeOptional(dto.IdentityCard, IdentityCards.Normalize, "identityCard", IdentityCards.FormatError, errors);
 
         // Listas: un registro de la tabla maestra o un valor nuevo escrito en "Otro".
         var religion = await CheckChoiceAsync("religions", dto.ReligionId, dto.ReligionOther, entity.ReligionId, "religion", errors, ct);
-        var race = await CheckChoiceAsync("races", dto.RaceId, dto.RaceOther, entity.RaceId, "race", errors, ct);
         var maritalStatus = await CheckChoiceAsync(
             "marital-statuses", dto.MaritalStatusId, dto.MaritalStatusOther, entity.MaritalStatusId, "maritalStatus", errors, ct);
         var educationLevel = await CheckChoiceAsync(
@@ -442,10 +498,6 @@ public sealed partial class SocialReportService(
             "professions", dto.ProfessionId, dto.ProfessionOther, entity.ProfessionId, "profession", errors, ct);
         var occupation = await CheckChoiceAsync(
             "occupations", dto.OccupationId, dto.OccupationOther, entity.OccupationId, "occupation", errors, ct);
-        var guardianKinship = dto.IsPediatric
-            ? await CheckChoiceAsync("kinships", dto.GuardianKinshipId, dto.GuardianKinshipOther, entity.GuardianKinshipId,
-                "guardianKinship", errors, ct, SocialReportLimits.OtherKinship)
-            : new Choice(null, null);
         if (profession.IsSet && occupation.IsSet)
         {
             errors["professionId"] = ["Indique la profesión o el oficio, no ambos."];
@@ -455,20 +507,12 @@ public sealed partial class SocialReportService(
         await CheckCatalogAsync("countries", dto.BirthCountryId, entity.BirthCountryId, "birthCountryId", errors, ct);
         await CheckCatalogAsync("states", dto.BirthStateId, entity.BirthStateId, "birthStateId", errors, ct,
             dto.BirthCountryId, "El estado no pertenece al país seleccionado.");
-        await CheckCatalogAsync("municipalities", dto.BirthMunicipalityId, entity.BirthMunicipalityId, "birthMunicipalityId", errors, ct,
-            dto.BirthStateId, "El municipio no pertenece al estado seleccionado.");
 
-        var phoneDrafts = new Dictionary<ReportPhoneKind, List<PhoneDraft>>();
-        foreach (var (kind, field, max, withKinship) in PhoneGroups)
-        {
-            var input = kind switch
-            {
-                ReportPhoneKind.Patient => dto.Phones,
-                ReportPhoneKind.Work => dto.WorkPhones,
-                _ => dto.ContactPhones
-            };
-            phoneDrafts[kind] = await CheckPhonesAsync(entity, kind, input, field, max, withKinship, errors, ct);
-        }
+        var patientPhones = await CheckPhonesAsync(
+            CurrentPhones(entity, ReportPhoneKind.Patient), dto.Phones, "phones", SocialReportLimits.PatientPhones, errors, ct);
+        var workPhones = await CheckPhonesAsync(
+            CurrentPhones(entity, ReportPhoneKind.Work), dto.WorkPhones, "workPhones", SocialReportLimits.WorkPhones, errors, ct);
+        var contactDrafts = await CheckContactsAsync(entity, dto.Contacts, errors, ct);
 
         if (errors.Count > 0)
         {
@@ -478,24 +522,18 @@ public sealed partial class SocialReportService(
         // Los valores nuevos se agregan a las tablas maestras antes de tocar el informe: agregarlos
         // guarda en la base, y al editar no debe quedar guardado el informe a medias.
         var religionId = await ResolveAsync("religions", religion, ct);
-        var raceId = await ResolveAsync("races", race, ct);
         var maritalStatusId = await ResolveAsync("marital-statuses", maritalStatus, ct);
         var educationLevelId = await ResolveAsync("education-levels", educationLevel, ct);
         var professionId = await ResolveAsync("professions", profession, ct);
         var occupationId = await ResolveAsync("occupations", occupation, ct);
-        var guardianKinshipId = await ResolveAsync("kinships", guardianKinship, ct);
 
-        var resolvedPhones = new Dictionary<ReportPhoneKind, List<PhoneRow>>();
-        foreach (var (kind, drafts) in phoneDrafts)
+        var patientRows = await ResolvePhonesAsync(patientPhones, ct);
+        var workRows = await ResolvePhonesAsync(workPhones, ct);
+        var contactRows = new List<ContactRow>();
+        foreach (var draft in contactDrafts)
         {
-            var rows = new List<PhoneRow>();
-            foreach (var draft in drafts)
-            {
-                var areaCodeId = await ResolveAsync("area-codes", draft.AreaCode, ct);
-                rows.Add(new PhoneRow(areaCodeId!.Value, draft.Number, await ResolveAsync("kinships", draft.Kinship, ct)));
-            }
-
-            resolvedPhones[kind] = rows;
+            contactRows.Add(new ContactRow(
+                draft.FullName, await ResolveAsync("kinships", draft.Kinship, ct), await ResolvePhonesAsync(draft.Phones, ct)));
         }
 
         entity.MedicalRecordNumber = medicalRecordNumber!;
@@ -505,51 +543,40 @@ public sealed partial class SocialReportService(
         entity.FirstNames = firstNames!;
         entity.IdentityCard = identityCard;
         entity.PassportNumber = Clean(dto.PassportNumber);
-        entity.BirthPlace = Clean(dto.BirthPlace);
+        entity.BirthPlace = TextCase.Sentence(Clean(dto.BirthPlace));
         entity.BirthCountryId = dto.BirthCountryId;
         entity.BirthStateId = dto.BirthStateId;
-        entity.BirthMunicipalityId = dto.BirthMunicipalityId;
         entity.BirthDate = dto.BirthDate;
         entity.GenderId = dto.GenderId;
-        entity.RaceId = raceId;
         entity.MaritalStatusId = maritalStatusId;
         entity.EducationLevelId = educationLevelId;
         entity.ProfessionId = professionId;
         entity.OccupationId = occupationId;
-        entity.HomeAddress = Clean(dto.HomeAddress);
+        entity.HomeAddress = TextCase.Sentence(Clean(dto.HomeAddress));
+        entity.Locality = TextCase.Sentence(Clean(dto.Locality));
 
         entity.HasIvss = dto.HasIvss;
-        entity.HasIpasme = dto.HasIpasme;
-        entity.InsurancePolicy = Clean(dto.InsurancePolicy);
-        entity.OtherSocialSecurity = Clean(dto.OtherSocialSecurity);
-        entity.ReferredBy = Clean(dto.ReferredBy);
+        entity.OtherSocialSecurity = TextCase.Sentence(Clean(dto.OtherSocialSecurity));
 
-        entity.Workplace = Clean(dto.Workplace);
-        entity.WorkAddress = Clean(dto.WorkAddress);
-        entity.WorkSchedule = Clean(dto.WorkSchedule);
+        entity.Workplace = TextCase.Sentence(Clean(dto.Workplace));
+        entity.WorkAddress = TextCase.Sentence(Clean(dto.WorkAddress));
+        entity.WorkSchedule = TextCase.Sentence(Clean(dto.WorkSchedule));
 
-        entity.IsPediatric = dto.IsPediatric;
-        entity.GuardianFullName = guardianFullName;
-        entity.GuardianIdentityCard = guardianIdentityCard;
-        entity.GuardianKinshipId = guardianKinshipId;
+        entity.ContactAddress = TextCase.Sentence(Clean(dto.ContactAddress));
 
-        entity.ContactAddress = Clean(dto.ContactAddress);
-        entity.ContactFullName = Clean(dto.ContactFullName);
-
-        entity.MedicalSocialArea = CleanText(dto.MedicalSocialArea);
-        entity.PsychosocialArea = CleanText(dto.PsychosocialArea);
-        entity.SocioeconomicArea = CleanText(dto.SocioeconomicArea);
-        entity.PhysicalEnvironmentArea = CleanText(dto.PhysicalEnvironmentArea);
-        entity.ClinicalDiagnosis = CleanText(dto.ClinicalDiagnosis);
-        entity.ReferralServices = CleanText(dto.ReferralServices);
-        entity.Observations = CleanText(dto.Observations);
+        entity.SocioeconomicArea = TextCase.Sentence(CleanText(dto.SocioeconomicArea));
+        entity.PhysicalEnvironmentArea = TextCase.Sentence(CleanText(dto.PhysicalEnvironmentArea));
+        entity.PsychosocialArea = TextCase.Sentence(CleanText(dto.PsychosocialArea));
+        entity.MedicalSocialArea = TextCase.Sentence(CleanText(dto.MedicalSocialArea));
+        entity.ReferralServices = TextCase.Sentence(CleanText(dto.ReferralServices));
+        entity.Observations = TextCase.Sentence(CleanText(dto.Observations));
+        entity.ConditionType = conditionType;
 
         entity.SocialWorkerId = socialWorkerId;
 
-        foreach (var (kind, rows) in resolvedPhones)
-        {
-            SyncPhones(entity, kind, rows);
-        }
+        SyncPhones(entity, ReportPhoneKind.Patient, CurrentPhones(entity, ReportPhoneKind.Patient), patientRows);
+        SyncPhones(entity, ReportPhoneKind.Work, CurrentPhones(entity, ReportPhoneKind.Work), workRows);
+        SyncContacts(entity, contactRows);
     }
 
     /// <summary>
@@ -598,14 +625,52 @@ public sealed partial class SocialReportService(
     }
 
     /// <summary>
+    /// Valida los familiares o conocidos. Los que llegan vacíos se ignoran; los errores llevan el
+    /// índice tal como llegó (p. ej. "contacts[1].kinshipOther" o "contacts[0].phones[2].number").
+    /// </summary>
+    private async Task<List<ContactDraft>> CheckContactsAsync(
+        SocialReport entity, IReadOnlyList<SocialReportContactInput> input, Dictionary<string, string[]> errors, CancellationToken ct)
+    {
+        var current = entity.Contacts.Where(c => !c.IsDeleted).ToList();
+        var currentPhones = CurrentPhones(entity, ReportPhoneKind.Contact);
+        var drafts = new List<ContactDraft>();
+
+        for (var i = 0; i < input.Count; i++)
+        {
+            var row = input[i];
+            var field = $"contacts[{i}]";
+            var fullName = TextCase.Name(Clean(row.FullName));
+            var knownKinship = current.Any(c => c.KinshipId == row.KinshipId) ? row.KinshipId : null;
+            var kinship = await CheckChoiceAsync(
+                "kinships", row.KinshipId, row.KinshipOther, knownKinship, $"{field}.kinship", errors, ct, SocialReportLimits.OtherKinship);
+            var contactPhones = await CheckPhonesAsync(
+                currentPhones, row.Phones, $"{field}.phones", SocialReportLimits.ContactPhones, errors, ct);
+
+            if (fullName is null && !kinship.IsSet && contactPhones.Count == 0)
+            {
+                continue; // familiar vacío
+            }
+
+            drafts.Add(new ContactDraft(fullName, kinship, contactPhones));
+        }
+
+        if (drafts.Count > SocialReportLimits.Contacts)
+        {
+            errors["contacts"] = [$"Máximo {SocialReportLimits.Contacts} familiares o conocidos."];
+        }
+
+        return drafts;
+    }
+
+    /// <summary>
     /// Valida un grupo de teléfonos. Las filas vacías se ignoran; los errores llevan el índice de
-    /// la fila tal como llegó (p. ej. "contactPhones[2].number").
+    /// la fila tal como llegó (p. ej. "workPhones[1].number"). <paramref name="current"/>: los que ya
+    /// tenía el informe (se acepta su código de área aunque luego se haya inactivado).
     /// </summary>
     private async Task<List<PhoneDraft>> CheckPhonesAsync(
-        SocialReport entity, ReportPhoneKind kind, IReadOnlyList<SocialReportPhoneInput> input, string field, int max,
-        bool withKinship, Dictionary<string, string[]> errors, CancellationToken ct)
+        IReadOnlyList<SocialReportPhone> current, IReadOnlyList<SocialReportPhoneInput> input, string field, int max,
+        Dictionary<string, string[]> errors, CancellationToken ct)
     {
-        var current = entity.Phones.Where(p => p.Kind == kind && !p.IsDeleted).ToList();
         var drafts = new List<PhoneDraft>();
 
         for (var i = 0; i < input.Count; i++)
@@ -614,10 +679,8 @@ public sealed partial class SocialReportService(
             var prefix = $"{field}[{i}].";
             var digits = DigitsRegex().Replace(row.Number ?? string.Empty, "");
             var areaOther = Clean(row.AreaCodeOther);
-            var kinshipId = withKinship ? row.KinshipId : null;
-            var kinshipOther = withKinship ? Clean(row.KinshipOther) : null;
 
-            if (row.AreaCodeId is null && areaOther is null && digits.Length == 0 && kinshipId is null && kinshipOther is null)
+            if (row.AreaCodeId is null && areaOther is null && digits.Length == 0)
             {
                 continue; // fila vacía
             }
@@ -644,15 +707,7 @@ public sealed partial class SocialReportService(
                 errors[prefix + "number"] = [$"El número debe tener {SocialReportLimits.PhoneNumber} dígitos."];
             }
 
-            var kinship = new Choice(null, null);
-            if (withKinship)
-            {
-                var knownKinship = current.Any(p => p.KinshipId == kinshipId) ? kinshipId : null;
-                kinship = await CheckChoiceAsync("kinships", kinshipId, kinshipOther, knownKinship, prefix + "kinship", errors, ct,
-                    SocialReportLimits.OtherKinship);
-            }
-
-            drafts.Add(new PhoneDraft(new Choice(areaOther is null ? row.AreaCodeId : null, areaOther), digits, kinship));
+            drafts.Add(new PhoneDraft(new Choice(areaOther is null ? row.AreaCodeId : null, areaOther), digits));
         }
 
         if (drafts.Count > max)
@@ -675,31 +730,89 @@ public sealed partial class SocialReportService(
         return await catalogs.Get(key).FindOrCreateAsync(text, key == "area-codes" ? text : null, ct);
     }
 
+    /// <summary>Códigos de área ya resueltos (los "Otro código" se agregan a la tabla maestra).</summary>
+    private async Task<List<PhoneRow>> ResolvePhonesAsync(IEnumerable<PhoneDraft> drafts, CancellationToken ct)
+    {
+        var rows = new List<PhoneRow>();
+        foreach (var draft in drafts)
+        {
+            rows.Add(new PhoneRow((await ResolveAsync("area-codes", draft.AreaCode, ct))!.Value, draft.Number));
+        }
+
+        return rows;
+    }
+
+    /// <summary>Teléfonos vigentes de un grupo, en orden.</summary>
+    private static List<SocialReportPhone> CurrentPhones(SocialReport entity, ReportPhoneKind kind)
+        => [.. entity.Phones.Where(p => p.Kind == kind && !p.IsDeleted).OrderBy(p => p.SortOrder)];
+
     /// <summary>
     /// Deja los teléfonos de un grupo como en el formulario: actualiza en orden las filas que ya
-    /// había, agrega las nuevas y quita (borrado lógico) las que sobran.
+    /// había (<paramref name="existing"/>), agrega las nuevas y quita (borrado lógico) las que sobran.
+    /// Los de un familiar quedan ligados a él y llevan su parentesco.
     /// </summary>
-    private void SyncPhones(SocialReport entity, ReportPhoneKind kind, IReadOnlyList<PhoneRow> rows)
+    private void SyncPhones(
+        SocialReport entity, ReportPhoneKind kind, IReadOnlyList<SocialReportPhone> existing, IReadOnlyList<PhoneRow> rows,
+        SocialReportContact? contact = null)
     {
-        var existing = entity.Phones.Where(p => p.Kind == kind && !p.IsDeleted).OrderBy(p => p.SortOrder).ToList();
         for (var i = 0; i < rows.Count; i++)
         {
             var phone = i < existing.Count ? existing[i] : null;
             if (phone is null)
             {
-                phone = new SocialReportPhone { Kind = kind };
+                phone = new SocialReportPhone { Kind = kind, Contact = contact };
                 entity.Phones.Add(phone);
             }
 
             phone.AreaCodeId = rows[i].AreaCodeId;
             phone.Number = rows[i].Number;
-            phone.KinshipId = rows[i].KinshipId;
+            phone.KinshipId = contact?.KinshipId;
             phone.SortOrder = i + 1;
         }
 
         foreach (var extra in existing.Skip(rows.Count))
         {
             phones.Remove(extra);
+        }
+    }
+
+    /// <summary>
+    /// Deja los familiares como en el formulario, igual que los teléfonos: actualiza en orden los que
+    /// ya había, agrega los nuevos y quita (borrado lógico) los que sobran, con sus teléfonos.
+    /// </summary>
+    private void SyncContacts(SocialReport entity, IReadOnlyList<ContactRow> rows)
+    {
+        var existing = entity.Contacts.Where(c => !c.IsDeleted).OrderBy(c => c.SortOrder).ToList();
+        var contactPhones = CurrentPhones(entity, ReportPhoneKind.Contact);
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var contact = i < existing.Count ? existing[i] : null;
+            List<SocialReportPhone> current = [];
+            if (contact is null)
+            {
+                contact = new SocialReportContact();
+                entity.Contacts.Add(contact);
+            }
+            else
+            {
+                current = [.. contactPhones.Where(p => p.ContactId == contact.Id)];
+            }
+
+            contact.FullName = rows[i].FullName;
+            contact.KinshipId = rows[i].KinshipId;
+            contact.SortOrder = i + 1;
+            SyncPhones(entity, ReportPhoneKind.Contact, current, rows[i].Phones, contact);
+        }
+
+        foreach (var extra in existing.Skip(rows.Count))
+        {
+            foreach (var phone in contactPhones.Where(p => p.ContactId == extra.Id))
+            {
+                phones.Remove(phone);
+            }
+
+            contacts.Remove(extra);
         }
     }
 
@@ -778,8 +891,6 @@ public sealed partial class SocialReportService(
 
         return options;
     }
-
-    private static string? YesNo(bool? value) => value switch { true => "Sí", false => "No", null => null };
 
     private static string? Join(string separator, params string?[] values)
     {

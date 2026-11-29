@@ -15,29 +15,32 @@ public static class SocialReportLimits
     public const int BirthPlace = 40;
     /// <summary>Direcciones: dos renglones del formulario.</summary>
     public const int Address = 180;
+    /// <summary>Localidad donde vive: dos renglones de su columna en la relación diaria de casos.</summary>
+    public const int Locality = 40;
     /// <summary>Número de teléfono sin el código de área.</summary>
     public const int PhoneNumber = 7;
     /// <summary>Cuántos teléfonos caben en cada línea del formulario impreso.</summary>
     public const int PatientPhones = 4;
     public const int WorkPhones = 2;
-    public const int ContactPhones = 6;
+    /// <summary>Teléfonos de cada familiar o conocido (van en una línea, con su parentesco).</summary>
+    public const int ContactPhones = 3;
+    /// <summary>Familiares o conocidos: cada uno ocupa dos líneas de la hoja 1.</summary>
+    public const int Contacts = 3;
     /// <summary>Valor escrito en "Otro" (se agrega a la tabla maestra).</summary>
     public const int OtherValue = 40;
     /// <summary>Parentesco escrito en "Otro": va junto a cada teléfono de familiares.</summary>
     public const int OtherKinship = 25;
-    /// <summary>Póliza y "otros" de la seguridad social.</summary>
+    /// <summary>"Otros" de la seguridad social.</summary>
     public const int SocialSecurity = 30;
-    /// <summary>Campos de una línea completa: referido por, lugar de trabajo, nombre del familiar.</summary>
+    /// <summary>Campos de una línea completa: lugar de trabajo, nombre del familiar.</summary>
     public const int FullLine = 100;
     public const int WorkSchedule = 60;
-    public const int GuardianName = 50;
 
-    // Evaluación social (hoja 2).
-    public const int MedicalSocialArea = 700;
-    public const int PsychosocialArea = 1000;
+    // Evaluación social (hoja 2), en el orden del formulario.
     public const int SocioeconomicArea = 1500;
     public const int PhysicalEnvironmentArea = 1000;
-    public const int ClinicalDiagnosis = 250;
+    public const int PsychosocialArea = 1000;
+    public const int MedicalSocialArea = 700;
     public const int ReferralServices = 250;
     public const int Observations = 500;
 }

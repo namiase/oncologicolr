@@ -18,6 +18,37 @@ public sealed class SocialWorkerServiceTests
     public void Identity_card_is_normalized(string input, string? expected)
         => Assert.Equal(expected, IdentityCards.Normalize(input));
 
+    [Theory]
+    [InlineData("mariela villa", "Mariela Villa")]
+    [InlineData("maría josé pérez de la cruz", "María José Pérez de la Cruz")]
+    [InlineData("de la cruz", "De la Cruz")] // la partícula al inicio sí lleva mayúscula
+    [InlineData("ana McDonald", "Ana McDonald")] // el resto de cada palabra no se toca
+    [InlineData("ÁNGEL", "ÁNGEL")]
+    public void Names_start_each_word_with_a_capital_letter(string input, string expected)
+        => Assert.Equal(expected, TextCase.Name(input));
+
+    [Theory]
+    [InlineData("catia, caracas", "Catia, caracas")]
+    [InlineData("¿vive sola? sí.", "¿Vive sola? sí.")]
+    [InlineData("23 de enero", "23 de enero")] // empieza con número: no se cambia
+    [InlineData("", "")]
+    public void Texts_start_with_a_capital_letter(string input, string expected)
+        => Assert.Equal(expected, TextCase.Sentence(input));
+
+    [Fact]
+    public async Task Social_worker_names_are_saved_with_capital_letters()
+    {
+        await using var host = await TestHost.CreateAsync();
+        var dto = Worker("V-1234567", "A-1");
+        dto.FirstNames = " mariela ";
+        dto.LastNames = "villa de la rosa";
+        dto.SocialWorkersAssociation = "colegio de Trabajadores Sociales";
+        var created = await host.RunAsync(sp => sp.GetRequiredService<ISocialWorkerService>().CreateAsync(dto));
+
+        Assert.Equal(("Mariela", "Villa de la Rosa", "Colegio de Trabajadores Sociales"),
+            (created.FirstNames, created.LastNames, created.SocialWorkersAssociation));
+    }
+
     private static SocialWorkerUpsertDto Worker(string identityCard, string ants, short year = 2005) => new()
     {
         FirstNames = "María José",

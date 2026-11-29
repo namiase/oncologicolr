@@ -161,7 +161,7 @@ export function buildUsersResource({
         autoComplete: 'off',
         hint: 'Con el que inicia sesión. No se puede cambiar después.',
       },
-      { name: 'fullName', label: 'Nombre completo', type: 'text', required: true, maxLength: 150 },
+      { name: 'fullName', label: 'Nombre completo', type: 'text', required: true, maxLength: 150, textCase: 'name' },
       { name: 'email', label: 'Correo electrónico', type: 'text', maxLength: 150, autoComplete: 'off' },
       {
         name: 'roleId',

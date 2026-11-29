@@ -1,14 +1,21 @@
+import { useState, type ReactNode } from 'react'
 import { NavLink, useLocation } from 'react-router'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ChevronDown, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { renderMenuIcon } from '@/lib/icons'
 import { useAuthStore } from '@/stores/authStore'
-import type { MenuItem } from '@/types/api'
+import { MenuCodes, type MenuItem } from '@/types/api'
 import { CompanyLogo } from './CompanyLogo'
 import { routeParentOf } from './routeParents'
 
-/** Título de la sección que agrupa las opciones sueltas del módulo (Inicio, Crear informe, Reportes). */
+/** Título de la sección que agrupa las opciones del módulo (Inicio, Entrevista preliminar, Reportes). */
 const MODULE_SECTION = 'Trabajo social'
+
+/**
+ * Grupos que se muestran como sección con título propio (Configuración). Los demás grupos
+ * (p. ej. Entrevista preliminar) son opciones del módulo que se despliegan al hacer clic.
+ */
+const SECTION_GROUPS = new Set<string>([MenuCodes.Configuration])
 
 interface Section {
   id: string
@@ -16,15 +23,14 @@ interface Section {
   items: MenuItem[]
 }
 
-/**
- * Las opciones sueltas forman la sección del módulo; cada grupo del backend (p. ej. Configuración)
- * es otra sección siempre visible. Así un módulo nuevo se agrega como una sección más.
- */
 const toSections = (menus: MenuItem[]): Section[] =>
   [
-    { id: 'module', title: MODULE_SECTION, items: menus.filter((m) => m.children.length === 0) },
-    ...menus.filter((m) => m.children.length > 0).map((m) => ({ id: m.id, title: m.title, items: m.children })),
+    { id: 'module', title: MODULE_SECTION, items: menus.filter((m) => !SECTION_GROUPS.has(m.code)) },
+    ...menus.filter((m) => SECTION_GROUPS.has(m.code)).map((m) => ({ id: m.id, title: m.title, items: m.children })),
   ].filter((s) => s.items.length > 0)
+
+const allPaths = (menus: MenuItem[]): string[] =>
+  menus.flatMap((m) => [...(m.path ? [m.path] : []), ...allPaths(m.children)])
 
 const itemClass = (active: boolean, collapsed: boolean) =>
   cn(
@@ -51,8 +57,32 @@ interface SidebarProps {
 export function Sidebar({ collapsed = false, onToggleCollapse, onNavigate }: SidebarProps) {
   const menus = useAuthStore((s) => s.user?.menus ?? [])
   const sections = toSections(menus)
+  const { pathname } = useLocation()
   // Pantallas sin opción propia (p. ej. Editar informe) marcan la opción a la que pertenecen.
-  const parentPath = routeParentOf(useLocation().pathname)?.parent
+  const parentPath = routeParentOf(pathname)?.parent
+  const paths = allPaths(menus)
+
+  /** Opción actual. Con rutas anidadas (/informes y /informes/nuevo) gana la exacta. */
+  const isActive = (item: MenuItem): boolean => {
+    if (!item.path) return false
+    if (item.path === parentPath || pathname === item.path) return true
+    const nested = pathname.startsWith(`${item.path}/`)
+    return nested && !paths.some((p) => p !== item.path && p.startsWith(`${item.path}/`) && (pathname === p || pathname.startsWith(`${p}/`)))
+  }
+
+  const link = (item: MenuItem, nestedLevel = false) => (
+    <NavLink
+      to={item.path ?? '#'}
+      title={collapsed ? item.title : undefined}
+      // El estado activo lo decide isActive (también para Editar informe → Consultar).
+      className={() => cn(itemClass(isActive(item), collapsed), nestedLevel && !collapsed && 'pl-11')}
+      end
+      onClick={onNavigate}
+    >
+      {nestedLevel && !collapsed ? null : renderMenuIcon(item.icon)}
+      <span className={collapsed ? 'sr-only' : undefined}>{item.title}</span>
+    </NavLink>
+  )
 
   return (
     <div className="flex h-full flex-col bg-sidebar">
@@ -69,19 +99,22 @@ export function Sidebar({ collapsed = false, onToggleCollapse, onNavigate }: Sid
               <p className="px-3 pt-1 pb-2 text-[11px] font-bold tracking-[0.08em] text-sidebar-muted uppercase">{section.title}</p>
             )}
             <ul className="space-y-0.5">
-              {section.items.map((item) => (
-                <li key={item.id}>
-                  <NavLink
-                    to={item.path ?? '#'}
-                    title={collapsed ? item.title : undefined}
-                    className={({ isActive }) => itemClass(isActive || item.path === parentPath, collapsed)}
-                    onClick={onNavigate}
-                  >
-                    {renderMenuIcon(item.icon)}
-                    <span className={collapsed ? 'sr-only' : undefined}>{item.title}</span>
-                  </NavLink>
-                </li>
-              ))}
+              {section.items.map((item) =>
+                item.children.length > 0 ? (
+                  collapsed ? (
+                    // Menú reducido: las opciones del grupo se muestran como iconos sueltos.
+                    item.children.map((child) => <li key={child.id}>{link(child)}</li>)
+                  ) : (
+                    <MenuGroup key={item.id} item={item} active={item.children.some(isActive)}>
+                      {item.children.map((child) => (
+                        <li key={child.id}>{link(child, true)}</li>
+                      ))}
+                    </MenuGroup>
+                  )
+                ) : (
+                  <li key={item.id}>{link(item)}</li>
+                ),
+              )}
             </ul>
           </div>
         ))}
@@ -111,5 +144,38 @@ export function Sidebar({ collapsed = false, onToggleCollapse, onNavigate }: Sid
         )}
       </div>
     </div>
+  )
+}
+
+/**
+ * Opción que se despliega (p. ej. Entrevista preliminar → Consultar y Crear). Está abierta mientras
+ * se está en una de sus pantallas; un clic la abre o la cierra.
+ */
+function MenuGroup({ item, active, children }: { item: MenuItem; active: boolean; children: ReactNode }) {
+  // null = sigue a la pantalla actual; true/false = lo que eligió la usuaria con un clic.
+  const [chosen, setChosen] = useState<boolean | null>(null)
+  const open = chosen ?? active
+  const listId = `menu-${item.id}`
+
+  return (
+    <li>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={listId}
+        onClick={() => setChosen(!open)}
+        // Cerrado y con una de sus pantallas abierta: se marca el grupo.
+        className={cn(itemClass(active && !open, false), 'w-full text-left')}
+      >
+        {renderMenuIcon(item.icon)}
+        <span className="flex-1">{item.title}</span>
+        <ChevronDown className={cn('size-4 shrink-0 transition-transform duration-200', open && 'rotate-180')} aria-hidden />
+      </button>
+      {open && (
+        <ul id={listId} className="mt-0.5 space-y-0.5">
+          {children}
+        </ul>
+      )}
+    </li>
   )
 }

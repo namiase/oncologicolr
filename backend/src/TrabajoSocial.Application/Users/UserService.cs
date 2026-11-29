@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using TrabajoSocial.Application.Auth;
+using TrabajoSocial.Application.Common;
 using TrabajoSocial.Application.Common.Exceptions;
 using TrabajoSocial.Application.Common.Interfaces;
 using TrabajoSocial.Application.Common.Models;
@@ -133,7 +134,8 @@ public sealed partial class UserService(
         var user = new User
         {
             Username = username,
-            FullName = dto.FullName.Trim(),
+            // Mayúscula al inicio de cada palabra: "fernando enrique castros manuel" → "Fernando Enrique Castros Manuel".
+            FullName = TextCase.Name(dto.FullName.Trim())!,
             Email = email,
             RoleId = dto.RoleId,
             StatusId = dto.StatusId,
@@ -179,7 +181,7 @@ public sealed partial class UserService(
         var email = NormalizeEmail(dto.Email);
         await EnsureEmailAvailableAsync(email, id, ct);
 
-        user.FullName = dto.FullName.Trim();
+        user.FullName = TextCase.Name(dto.FullName.Trim())!;
         user.Email = email;
         user.RoleId = dto.RoleId;
         user.StatusId = dto.StatusId;

@@ -1,7 +1,7 @@
 import type { ReportForm } from './reportSchema'
 
 /**
- * Pasos del asistente de Crear informe. Agrupan las 8 secciones del formulario en papel:
+ * Pasos del asistente de Crear informe. Agrupan las 8 secciones del formulario:
  * cada campo pertenece a un solo paso (así se sabe a qué paso llevar a la usuaria si hay un error).
  * El último paso (Evaluación social, con la firma) es el que guarda.
  */
@@ -25,11 +25,8 @@ export const REPORT_STEPS: ReportStep[] = [
       'birthPlace',
       'birthCountryId',
       'birthStateId',
-      'birthMunicipalityId',
       'birthDate',
       'genderId',
-      'raceId',
-      'raceOther',
       'maritalStatusId',
       'maritalStatusOther',
       'educationLevelId',
@@ -37,36 +34,29 @@ export const REPORT_STEPS: ReportStep[] = [
       'professionOrOccupation',
       'professionOrOccupationOther',
       'homeAddress',
+      'locality',
       'phones',
     ],
   },
   {
     title: 'Contacto y trabajo',
-    fields: ['hasIvss', 'hasIpasme', 'insurancePolicy', 'otherSocialSecurity', 'referredBy', 'workplace', 'workSchedule', 'workAddress', 'workPhones'],
+    fields: ['hasIvss', 'otherSocialSecurity', 'workplace', 'workSchedule', 'workAddress', 'workPhones'],
   },
   {
     title: 'Familia',
-    fields: [
-      'isPediatric',
-      'guardianFullName',
-      'guardianIdentityCard',
-      'guardianKinshipId',
-      'guardianKinshipOther',
-      'contactAddress',
-      'contactFullName',
-      'contactPhones',
-    ],
+    fields: ['contactAddress', 'contacts'],
   },
   {
     title: 'Evaluación social',
     fields: [
-      'medicalSocialArea',
-      'psychosocialArea',
       'socioeconomicArea',
       'physicalEnvironmentArea',
-      'clinicalDiagnosis',
+      'psychosocialArea',
+      'medicalSocialArea',
       'referralServices',
       'observations',
+      // De último: se sabe al terminar la entrevista.
+      'conditionType',
     ],
   },
 ]
@@ -79,17 +69,15 @@ const FIELD_LABELS: Partial<Record<keyof ReportForm, string>> = {
   firstNames: 'Nombres',
   identityCard: 'Cédula de identidad',
   birthDate: 'Fecha de nacimiento',
+  genderId: 'Sexo',
+  conditionType: 'Tipo de condición',
   religionOther: 'Religión',
-  raceOther: 'Raza',
   maritalStatusOther: 'Estado civil',
   educationLevelOther: 'Grado de instrucción',
   professionOrOccupationOther: 'Profesión u oficio',
   phones: 'Teléfonos',
   workPhones: 'Teléfonos del trabajo',
-  guardianFullName: 'Representante',
-  guardianIdentityCard: 'C.I. del representante',
-  guardianKinshipOther: 'Parentesco del representante',
-  contactPhones: 'Teléfonos y parentesco',
+  contacts: 'Familiares o conocidos',
 }
 
 /** Todas las rutas de campos con error, en el orden del formulario. */
@@ -131,6 +119,32 @@ export const stepStates = (current: number, furthest: number, stepErrors: boolea
   REPORT_STEPS.map((_, index) =>
     index === current ? 'current' : stepErrors[index] ? 'error' : index <= furthest ? 'done' : 'todo',
   )
+
+/** Lista y su valor escrito en "Otros": si cambia uno, el error del otro también se vuelve a revisar. */
+const OTHER_PAIRS: Record<string, string> = {
+  religionId: 'religionOther',
+  maritalStatusId: 'maritalStatusOther',
+  educationLevelId: 'educationLevelOther',
+  professionOrOccupation: 'professionOrOccupationOther',
+  // La fecha de nacimiento se valida contra la de ingreso.
+  birthDate: 'admissionDate',
+}
+
+const PHONE_KEYS = ['areaCodeId', 'areaCodeOther', 'number'] as const
+
+/**
+ * Campos cuyo error hay que volver a revisar cuando cambia `name`: el propio campo y los que
+ * dependen de él (toda la fila de un teléfono, la pareja lista/"Otros", también en cada familiar).
+ */
+export function fieldsToRecheck(name: string): string[] {
+  const row = /^((?:phones|workPhones|contacts\.\d+\.phones)\.\d+)\./.exec(name)
+  if (row) return PHONE_KEYS.map((key) => `${row[1]}.${key}`)
+  const kinship = /^(contacts\.\d+)\.kinship(?:Id|Other)$/.exec(name)
+  if (kinship) return [`${kinship[1]}.kinshipId`, `${kinship[1]}.kinshipOther`]
+  const pair = OTHER_PAIRS[name]
+  const reverse = Object.entries(OTHER_PAIRS).find(([, other]) => other === name)?.[0]
+  return [name, ...(pair ? [pair] : []), ...(reverse ? [reverse] : [])]
+}
 
 /** Paso al que pertenece un campo ("phones.0.number" → paso de "phones"); -1 si ninguno. */
 export const stepOfField = (name: string) =>

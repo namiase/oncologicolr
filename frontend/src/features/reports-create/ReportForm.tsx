@@ -1,22 +1,25 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Controller, get, useForm, useWatch, type Control, type Path, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ArrowLeft, ArrowRight, FileDown, History, TriangleAlert } from 'lucide-react'
+import { useBlocker } from 'react-router'
+import { ArrowLeft, ArrowRight, History, Save, TriangleAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { useLookup } from '@/components/crud/useCrudResource'
 import { Button } from '@/components/ui/Button'
 import { Field } from '@/components/ui/Field'
 import { Input } from '@/components/ui/Input'
+import { Modal } from '@/components/ui/Modal'
 import type { SearchableOption } from '@/components/ui/SearchableSelect'
 import { describedBy } from '@/components/ui/fieldStyles'
 import { getErrorMessage, getFieldErrors } from '@/lib/errors'
+import { applyTextCase, sentenceCase, type TextCase } from '@/lib/textCase'
 import { useAuthStore } from '@/stores/authStore'
 import type { LookupItem } from '@/types/api'
-import { ChoiceField, PhoneListField, SelectField } from './ReportFields'
-import { CountedTextarea, IdentityCardInput, Section } from './ReportInputs'
+import { ChoiceField, ConditionTypeField, ContactListField, PhoneListField, SelectField } from './ReportFields'
+import { IdentityCardInput } from '@/components/ui/IdentityCardInput'
+import { CountedTextarea, Section } from './ReportInputs'
 import { ReportProgress } from './ReportProgress'
 import {
-  ageInYears,
   describeAge,
   emptyReportForm,
   formFieldOf,
@@ -27,11 +30,12 @@ import {
   todayISO,
   toPayload,
   toReportForm,
+  type ContactRow,
   type PhoneRow,
   type ReportForm as ReportFormValues,
 } from './reportSchema'
 import { reportsApi, type SocialReport, type SocialReportContext } from './reportsApi'
-import { errorPathsByStep, LAST_STEP, missingFieldMessage, REPORT_STEPS, stepOfField, stepStates } from './reportSteps'
+import { errorPathsByStep, fieldsToRecheck, LAST_STEP, missingFieldMessage, REPORT_STEPS, stepOfField, stepStates } from './reportSteps'
 import { ReportSummary } from './ReportSummary'
 
 type FieldName = Path<ReportFormValues>
@@ -60,7 +64,7 @@ const YES_NO: SearchableOption[] = [
 const draftKey = (userId: string | undefined) => (userId ? `ts:report-draft:v2:${userId}` : null)
 
 /** Campos que se llenan solos: si solo cambian estos, no hay nada que recuperar. */
-const AUTO_FIELDS = new Set<string>(['admissionDate', 'birthCountryId', 'isPediatric'])
+const AUTO_FIELDS = new Set<string>(['admissionDate', 'birthCountryId'])
 
 const filled = (value: unknown): boolean =>
   typeof value === 'string'
@@ -76,7 +80,12 @@ function readDraft(key: string | null): ReportFormValues | null {
   try {
     const raw = sessionStorage.getItem(key)
     if (!raw) return null
-    const draft = { ...emptyReportForm(), ...(JSON.parse(raw) as Partial<ReportFormValues>) }
+    // Solo los campos que tiene hoy el formulario: un borrador de antes puede traer campos que ya no existen.
+    const saved = JSON.parse(raw) as Record<string, unknown>
+    const draft = emptyReportForm()
+    for (const field of Object.keys(draft)) {
+      if (field in saved) (draft as unknown as Record<string, unknown>)[field] = saved[field]
+    }
     return hasContent(draft) ? draft : null
   } catch {
     return null
@@ -132,7 +141,8 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
     subscribe,
     trigger,
     setFocus,
-    formState: { errors, isSubmitting },
+    getFieldState,
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<ReportFormValues>({
     resolver: zodResolver(reportSchema) as unknown as Resolver<ReportFormValues>,
     defaultValues: restoredDraft ?? defaults(),
@@ -146,6 +156,20 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
   const [furthest, setFurthest] = useState(mode === 'edit' ? LAST_STEP : 0)
   const stepRef = useRef<HTMLDivElement>(null)
   const [draftSaved, setDraftSaved] = useState(Boolean(restoredDraft))
+
+  // Al editar no hay borrador: si se sale del informe con cambios sin guardar (Volver, el menú,
+  // cerrar o recargar la pestaña), se pregunta antes de perderlos. El cierre de sesión pasa siempre.
+  const unsavedChanges = mode === 'edit' && isDirty && !isSubmitting
+  const leaveBlocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      unsavedChanges && nextLocation.pathname !== currentLocation.pathname && nextLocation.pathname !== '/login',
+  )
+  useEffect(() => {
+    if (!unsavedChanges) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsavedChanges])
 
   // Guarda el borrador poco después de cada cambio, sin volver a dibujar el formulario.
   useEffect(() => {
@@ -166,6 +190,22 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
       unsubscribe()
     }
   }, [storageKey, subscribe])
+
+  // Al escribir en un campo marcado con error (p. ej. un obligatorio vacío tras "Siguiente"), se
+  // vuelve a revisar en el momento: el error desaparece en cuanto el dato es válido. Los campos que
+  // no tenían error no se marcan mientras se escriben.
+  useEffect(
+    () =>
+      subscribe({
+        formState: { values: true },
+        callback: ({ name }) => {
+          if (!name) return
+          const withErrors = fieldsToRecheck(name).filter((field) => getFieldState(field as FieldName).invalid)
+          if (withErrors.length > 0) void trigger(withErrors as FieldName[])
+        },
+      }),
+    [subscribe, getFieldState, trigger],
+  )
 
   // Al cambiar de paso: arriba de la página, foco en el paso (o en el campo con error pendiente).
   const mounted = useRef(false)
@@ -221,10 +261,9 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
   }
 
   // ---- Catálogos ----
-  const [countryId, stateId, isPediatric] = useWatch({ control, name: ['birthCountryId', 'birthStateId', 'isPediatric'] })
+  const countryId = useWatch({ control, name: 'birthCountryId' })
   const religions = useLookup('/catalogs/religions/lookup')
   const genders = useLookup('/catalogs/genders/lookup')
-  const races = useLookup('/catalogs/races/lookup')
   const maritalStatuses = useLookup('/catalogs/marital-statuses/lookup')
   const educationLevels = useLookup('/catalogs/education-levels/lookup')
   const professions = useLookup('/catalogs/professions/lookup')
@@ -232,19 +271,11 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
   const kinships = useLookup('/catalogs/kinships/lookup')
   const areaCodes = useLookup('/catalogs/area-codes/lookup')
   const states = useLookup(countryId ? '/catalogs/states/lookup' : undefined, countryId || undefined)
-  const municipalities = useLookup(stateId ? '/catalogs/municipalities/lookup' : undefined, stateId || undefined)
 
   // Venezuela preseleccionada en un informe nuevo (los países pueden llegar después de montar).
   useEffect(() => {
     if (mode === 'create' && venezuelaId && !getValues('birthCountryId')) setValue('birthCountryId', venezuelaId)
   }, [mode, venezuelaId, getValues, setValue])
-
-  // "Paciente de pediatría" se marca sola según la edad hasta que la usuaria la cambie a mano.
-  const pediatricManual = useRef(mode === 'edit')
-  const setPediatric = useCallback((value: boolean) => setValue('isPediatric', value), [setValue])
-  const markPediatricManual = useCallback(() => {
-    pediatricManual.current = true
-  }, [])
 
   const professionOptions: SearchableOption[] = [
     ...(professions.data ?? []).map((p) => ({ value: `p:${p.id}`, label: p.name, group: 'Profesiones' })),
@@ -290,8 +321,12 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
   const phoneLabel = (row: PhoneRow) => {
     if (!row?.number) return ''
     const code = row.areaCodeId === OTHER ? row.areaCodeOther : (areaCodeOptions.find((o) => o.value === row.areaCodeId)?.short ?? '')
-    const kinship = row.kinshipId === OTHER ? row.kinshipOther : kinshipOptions.find((o) => o.value === row.kinshipId)?.label
-    return `${code ? `${code}-` : ''}${row.number}${kinship ? ` (${kinship})` : ''}`
+    return `${code ? `${code}-` : ''}${row.number}`
+  }
+  /** "Pérez, Rosa (Madre)"; '' si el familiar no tiene nombre ni parentesco. */
+  const contactLabel = (contact: ContactRow) => {
+    const kinship = contact.kinshipId === OTHER ? contact.kinshipOther : kinshipOptions.find((o) => o.value === contact.kinshipId)?.label
+    return [contact.fullName?.trim(), kinship ? `(${kinship})` : ''].filter(Boolean).join(' ')
   }
   const keepsReportWorker = Boolean(initial) && context.socialWorker?.id !== initial?.socialWorkerId
   const signer = (keepsReportWorker ? initial?.socialWorkerName : context.socialWorker?.fullName) ?? null
@@ -309,9 +344,10 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
     name: FieldName,
     label: string,
     maxLength: number,
-    props: { className?: string; required?: boolean; placeholder?: string; type?: string; max?: string } = {},
+    props: { className?: string; required?: boolean; placeholder?: string; type?: string; max?: string; textCase?: TextCase } = {},
   ) => {
     const error = errorOf(name)
+    const registration = register(name)
     return (
       <Field id={id(name)} label={label} required={props.required} error={error} className={props.className}>
         <Input
@@ -323,7 +359,15 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
           invalid={Boolean(error)}
           aria-required={props.required || undefined}
           aria-describedby={describedBy(id(name), error)}
-          {...register(name)}
+          {...registration}
+          // Al salir del campo, la mayúscula inicial (nombres: cada palabra; textos: la primera letra).
+          onBlur={(event) => {
+            if (props.textCase) {
+              const fixed = applyTextCase(event.target.value, props.textCase)
+              if (fixed !== event.target.value) setValue(name, fixed as never, { shouldDirty: true })
+            }
+            return registration.onBlur(event)
+          }}
         />
       </Field>
     )
@@ -333,7 +377,15 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
     name: FieldName,
     label: string,
     options: SearchableOption[],
-    props: { className?: string; loading?: boolean; placeholder?: string; disabled?: boolean; onValueChange?: () => void } = {},
+    props: {
+      className?: string
+      loading?: boolean
+      placeholder?: string
+      disabled?: boolean
+      required?: boolean
+      searchable?: boolean
+      onValueChange?: () => void
+    } = {},
   ) => (
     <SelectField
       control={control}
@@ -341,11 +393,13 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
       label={label}
       options={options}
       error={errorOf(name)}
+      required={props.required}
       className={props.className}
       disabled={props.disabled}
       loading={props.loading}
       placeholder={props.placeholder}
       onValueChange={props.onValueChange}
+      searchable={props.searchable}
     />
   )
 
@@ -410,7 +464,12 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
               counterId={counterId}
               value={field.value as string}
               onChange={field.onChange}
-              onBlur={field.onBlur}
+              onBlur={() => {
+                // Al salir del campo, la primera letra en mayúscula.
+                const fixed = sentenceCase(field.value as string)
+                if (fixed !== field.value) field.onChange(fixed)
+                field.onBlur()
+              }}
               ref={field.ref}
               invalid={Boolean(error)}
               aria-describedby={[describedBy(id(name), error, hint), counterId].filter(Boolean).join(' ')}
@@ -464,55 +523,58 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
                 className: 'lg:col-span-2',
               })}
 
-              {text('lastNames', 'Apellidos', LIMITS.names, { required: true, className: 'lg:col-span-3' })}
-              {text('firstNames', 'Nombres', LIMITS.names, { required: true, className: 'lg:col-span-3' })}
+              {text('lastNames', 'Apellidos', LIMITS.names, { required: true, className: 'lg:col-span-3', textCase: 'name' })}
+              {text('firstNames', 'Nombres', LIMITS.names, { required: true, className: 'lg:col-span-3', textCase: 'name' })}
 
               {composite('identityCard', 'Cédula de identidad', IdentityCardInput, 'lg:col-span-3')}
               {text('passportNumber', 'Nº de pasaporte', LIMITS.passportNumber, { className: 'lg:col-span-3' })}
 
-              {text('birthPlace', 'Lugar de nacimiento', LIMITS.birthPlace, { className: 'lg:col-span-2', placeholder: 'Ciudad o localidad' })}
+              {text('birthPlace', 'Lugar de nacimiento', LIMITS.birthPlace, {
+                className: 'lg:col-span-2',
+                placeholder: 'Ciudad o localidad',
+                textCase: 'sentence',
+              })}
               {select('birthCountryId', 'País', toOptions(countries.data), {
                 loading: countries.isPending,
                 className: 'lg:col-span-2',
-                onValueChange: () => {
-                  setValue('birthStateId', '')
-                  setValue('birthMunicipalityId', '')
-                },
+                onValueChange: () => setValue('birthStateId', ''),
               })}
               {select('birthStateId', 'Estado', toOptions(states.data), {
                 loading: Boolean(countryId) && states.isPending,
                 disabled: !countryId,
                 placeholder: countryId ? 'Seleccione…' : 'Elija primero el país',
                 className: 'lg:col-span-2',
-                onValueChange: () => setValue('birthMunicipalityId', ''),
               })}
-              {select('birthMunicipalityId', 'Municipio', toOptions(municipalities.data), {
-                loading: Boolean(stateId) && municipalities.isPending,
-                disabled: !stateId,
-                placeholder: stateId ? 'Seleccione…' : 'Elija primero el estado',
+              {text('birthDate', 'Fecha de nacimiento', 10, { required: true, type: 'date', max: todayISO(), className: 'lg:col-span-2' })}
+              <AgeField control={control} />
+              {/* Con buscador: al escribir "f" o "m" se filtra y Enter elige. */}
+              {select('genderId', 'Sexo', toOptions(genders.data), {
+                required: true,
+                searchable: true,
+                loading: genders.isPending,
                 className: 'lg:col-span-2',
               })}
-              {text('birthDate', 'Fecha de nacimiento', 10, { type: 'date', max: todayISO(), className: 'lg:col-span-2' })}
-              <AgeField control={control} manualRef={pediatricManual} onPediatric={setPediatric} />
 
-              {select('genderId', 'Sexo', toOptions(genders.data), { loading: genders.isPending, className: 'lg:col-span-2' })}
-              {choice('raceId', 'raceOther', 'Raza', toOptions(races.data), { loading: races.isPending, className: 'lg:col-span-2' })}
               {choice('maritalStatusId', 'maritalStatusOther', 'Estado civil', toOptions(maritalStatuses.data), {
                 loading: maritalStatuses.isPending,
                 className: 'lg:col-span-2',
               })}
-
               {choice('educationLevelId', 'educationLevelOther', 'Grado de instrucción', toOptions(educationLevels.data), {
                 loading: educationLevels.isPending,
-                className: 'lg:col-span-3',
+                className: 'lg:col-span-2',
               })}
               {choice('professionOrOccupation', 'professionOrOccupationOther', 'Profesión u oficio', professionOptions, {
                 loading: professions.isPending || occupations.isPending,
                 others: JOB_OTHER_OPTIONS,
-                className: 'lg:col-span-3',
+                className: 'lg:col-span-2',
               })}
 
-              {text('homeAddress', 'Dirección de habitación', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-6' })}
+              {text('homeAddress', 'Dirección de habitación', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-4', textCase: 'sentence' })}
+              {text('locality', 'Localidad', LIMITS.locality, {
+                className: 'sm:col-span-2 lg:col-span-2',
+                placeholder: 'Ciudad o sector',
+                textCase: 'sentence',
+              })}
               <PhoneListField
                 control={control}
                 errors={errors}
@@ -527,19 +589,16 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
 
           {step === 1 && (
             <>
-              <Section number={2} title="Seguridad social y referencia">
-                {/* Dos columnas cada uno: con el resumen al lado, una sola columna corta "Sin indicar". */}
+              <Section number={2} title="Seguridad social">
+                {/* Dos columnas: con el resumen al lado, una sola columna corta "Sin indicar". */}
                 {select('hasIvss', 'IVSS', YES_NO, { className: 'lg:col-span-2', placeholder: 'Sin indicar' })}
-                {select('hasIpasme', 'IPASME', YES_NO, { className: 'lg:col-span-2', placeholder: 'Sin indicar' })}
-                {text('insurancePolicy', 'Póliza', LIMITS.socialSecurity, { className: 'lg:col-span-2' })}
-                {text('otherSocialSecurity', 'Otros', LIMITS.socialSecurity, { className: 'lg:col-span-3' })}
-                {text('referredBy', 'Referido por', LIMITS.fullLine, { className: 'sm:col-span-2 lg:col-span-3' })}
+                {text('otherSocialSecurity', 'Otros', LIMITS.socialSecurity, { className: 'lg:col-span-4', textCase: 'sentence' })}
               </Section>
 
               <Section number={3} title="Trabajo">
-                {text('workplace', 'Lugar de trabajo', LIMITS.fullLine, { className: 'sm:col-span-2 lg:col-span-4' })}
-                {text('workSchedule', 'Horario', LIMITS.workSchedule, { className: 'lg:col-span-2' })}
-                {text('workAddress', 'Dirección del trabajo', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-6' })}
+                {text('workplace', 'Lugar de trabajo', LIMITS.fullLine, { className: 'sm:col-span-2 lg:col-span-4', textCase: 'sentence' })}
+                {text('workSchedule', 'Horario', LIMITS.workSchedule, { className: 'lg:col-span-2', textCase: 'sentence' })}
+                {text('workAddress', 'Dirección del trabajo', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-6', textCase: 'sentence' })}
                 <PhoneListField
                   control={control}
                   errors={errors}
@@ -554,86 +613,40 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
           )}
 
           {step === 2 && (
-            <>
-              <Section number={4} title="Paciente de pediatría">
-                <div className="sm:col-span-2 lg:col-span-6">
-                  <label className="inline-flex min-h-11 cursor-pointer items-center gap-2.5 text-sm font-semibold text-slate-800 lg:min-h-0">
-                    <Controller
-                      control={control}
-                      name="isPediatric"
-                      render={({ field }) => (
-                        <input
-                          type="checkbox"
-                          className="size-4 rounded accent-brand-700"
-                          ref={field.ref}
-                          name={field.name}
-                          checked={field.value as boolean}
-                          onBlur={field.onBlur}
-                          onChange={(e) => {
-                            markPediatricManual()
-                            field.onChange(e.target.checked)
-                          }}
-                          aria-describedby="rf-isPediatric-hint"
-                        />
-                      )}
-                    />
-                    Es paciente de pediatría
-                  </label>
-                  <p id="rf-isPediatric-hint" className="mt-1 text-xs text-slate-500">
-                    Se marca sola cuando el paciente es menor de 18 años. Puede cambiarla.
-                  </p>
-                </div>
-                {isPediatric && (
-                  <>
-                    {text('guardianFullName', 'Representante (apellidos y nombres)', LIMITS.guardianName, {
-                      required: true,
-                      className: 'sm:col-span-2 lg:col-span-2',
-                    })}
-                    {composite('guardianIdentityCard', 'C.I. del representante', IdentityCardInput, 'lg:col-span-2')}
-                    {choice('guardianKinshipId', 'guardianKinshipOther', 'Parentesco', kinshipOptions, {
-                      loading: kinships.isPending,
-                      otherMax: LIMITS.otherKinship,
-                      className: 'lg:col-span-2',
-                    })}
-                  </>
-                )}
-              </Section>
-
-              <Section number={5} title="Familiares o conocidos" description="En el Distrito Capital o en su localidad.">
-                {text('contactAddress', 'Dirección', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-6' })}
-                {text('contactFullName', 'Apellidos y nombres', LIMITS.fullLine, { className: 'sm:col-span-2 lg:col-span-6' })}
-                <PhoneListField
-                  control={control}
-                  errors={errors}
-                  name="contactPhones"
-                  label="Teléfonos y parentesco"
-                  max={LIMITS.contactPhones}
-                  areaCodes={areaCodeOptions}
-                  kinships={kinshipOptions}
-                  otherKinshipMax={LIMITS.otherKinship}
-                  loading={areaCodes.isPending || kinships.isPending}
-                />
-              </Section>
-            </>
+            <Section number={4} title="Familiares o conocidos" description="En el Distrito Capital o en su localidad.">
+              {text('contactAddress', 'Dirección', LIMITS.address, { className: 'sm:col-span-2 lg:col-span-6', textCase: 'sentence' })}
+              <ContactListField
+                control={control}
+                errors={errors}
+                areaCodes={areaCodeOptions}
+                kinships={kinshipOptions}
+                areaCodesLoading={areaCodes.isPending}
+                kinshipsLoading={kinships.isPending}
+              />
+            </Section>
           )}
 
           {step === 3 && (
             <>
               <Section
-                number={6}
+                number={5}
                 title="Evaluación social"
                 description="Hoja 2 del formulario. El contador indica el espacio disponible en el informe impreso."
               >
-                {longText('medicalSocialArea', 'Área médico social', LIMITS.medicalSocialArea, 4)}
-                {longText('psychosocialArea', 'Área psicosocial', LIMITS.psychosocialArea, 5)}
                 {longText('socioeconomicArea', 'Área socioeconómica', LIMITS.socioeconomicArea, 7)}
                 {longText('physicalEnvironmentArea', 'Área físico ambiental', LIMITS.physicalEnvironmentArea, 5)}
+                {longText('psychosocialArea', 'Área psicosocial', LIMITS.psychosocialArea, 5)}
+                {longText('medicalSocialArea', 'Área médico social', LIMITS.medicalSocialArea, 4)}
               </Section>
 
-              <Section number={7} title="Diagnóstico y referencia">
-                {longText('clinicalDiagnosis', 'Diagnóstico clínico', LIMITS.clinicalDiagnosis, 2)}
+              <Section number={6} title="Servicios y observaciones">
                 {longText('referralServices', 'Servicios a que refieren', LIMITS.referralServices, 2)}
                 {longText('observations', 'Observaciones', LIMITS.observations, 3)}
+              </Section>
+
+              {/* De último: el tipo de condición se sabe al terminar la entrevista. */}
+              <Section number={7} title="Tipo de condición" description="Se elige al terminar la entrevista.">
+                <ConditionTypeField control={control} error={errorOf('conditionType')} />
               </Section>
 
               <Section number={8} title="Trabajador(a) social tratante" description={signerDescription(context, initial)}>
@@ -644,7 +657,14 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
         </div>
 
         <aside className="sticky top-20 hidden xl:block" aria-label="Resumen del informe">
-          <ReportSummary control={control} states={progress} onEdit={goTo} phoneLabel={phoneLabel} signer={signer} />
+          <ReportSummary
+            control={control}
+            states={progress}
+            onEdit={goTo}
+            phoneLabel={phoneLabel}
+            contactLabel={contactLabel}
+            signer={signer}
+          />
         </aside>
       </div>
 
@@ -674,37 +694,43 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
             size="lg"
             loading={isSubmitting}
             disabled={cannotSign}
-            icon={<FileDown className="size-4" />}
+            icon={<Save className="size-4" />}
             className="w-full sm:w-auto"
           >
-            {mode === 'create' ? 'Guardar y descargar PDF' : 'Guardar cambios y descargar PDF'}
+            {mode === 'create' ? 'Guardar y ver informe' : 'Guardar cambios y ver informe'}
           </Button>
         )}
       </div>
+
+      {leaveBlocker.state === 'blocked' && (
+        <Modal
+          open
+          onClose={() => leaveBlocker.reset()}
+          title="Cambios sin guardar"
+          description="Modificó el informe y todavía no guardó. Si sale ahora, esos cambios se pierden."
+          size="sm"
+          footer={
+            <>
+              <Button variant="danger" onClick={() => leaveBlocker.proceed()}>
+                Salir sin guardar
+              </Button>
+              <Button onClick={() => leaveBlocker.reset()}>Seguir editando</Button>
+            </>
+          }
+        >
+          <p className="text-sm text-slate-600">
+            Para guardarlos, use <strong className="font-semibold">Guardar cambios y ver informe</strong>.
+          </p>
+        </Modal>
+      )}
     </form>
   )
 }
 
-/**
- * Edad calculada a la fecha de ingreso. Mientras la usuaria no haya cambiado a mano la
- * casilla de pediatría (manualRef), la marca si el paciente es menor de 18.
- */
-function AgeField({
-  control,
-  manualRef,
-  onPediatric,
-}: {
-  control: Control<ReportFormValues>
-  manualRef: RefObject<boolean>
-  onPediatric: (value: boolean) => void
-}) {
+/** Edad calculada a la fecha de ingreso. */
+function AgeField({ control }: { control: Control<ReportFormValues> }) {
   const [birthDate, admissionDate] = useWatch({ control, name: ['birthDate', 'admissionDate'] })
   const age = describeAge(birthDate, admissionDate)
-  const years = ageInYears(birthDate, admissionDate)
-
-  useEffect(() => {
-    if (!manualRef.current && years !== null) onPediatric(years < 18)
-  }, [years, manualRef, onPediatric])
 
   return (
     <Field id="rf-age" label="Edad" hint="Se calcula con la fecha de nacimiento." className="lg:col-span-2">
