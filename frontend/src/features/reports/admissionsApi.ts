@@ -29,7 +29,7 @@ export interface AdmissionCounts {
 export interface AdmissionReportDay {
   /** aaaa-mm-dd */
   date: string
-  /** "LUNES 16" */
+  /** "LUNES 16"; en un reporte de dos meses, "LUNES 16/11". */
   label: string
   counts: AdmissionCounts
 }
@@ -53,9 +53,9 @@ export interface AdmissionReportIncomplete {
 export interface AdmissionReport {
   from: string
   to: string
-  /** Mes del reporte: "Diciembre 2026" (va sobre "Fecha", como en la hoja). */
+  /** Meses del reporte: "Diciembre 2026" o "Noviembre – Diciembre 2026" (va sobre "Fecha", como en la hoja). */
   month: string
-  /** "Diciembre 2026" (mes completo) o "01/12/2026 al 15/12/2026". */
+  /** Los meses si se toman completos ("Noviembre – Diciembre 2026") o "16/11/2026 al 10/12/2026". */
   period: string
   socialWorkerName: string | null
   weeks: AdmissionReportWeek[]

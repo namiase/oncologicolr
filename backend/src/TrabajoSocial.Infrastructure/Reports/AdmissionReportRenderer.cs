@@ -129,7 +129,8 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
             note.Style.Font.FontColor = XLColor.FromHtml("#B45309");
         }
 
-        sheet.Column(1).Width = 18;
+        // Con dos meses el encabezado ("Noviembre – Diciembre 2026") es más largo que los días.
+        sheet.Column(1).Width = Math.Max(18, report.Month.Length + 3);
         for (var i = 0; i < Columns.Length; i++)
         {
             sheet.Column(i + 2).Width = IsTotalColumn(i) ? 9.5 : 6.5;
@@ -159,7 +160,8 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
         public const double PageHeight = 612;
         public const double Margin = 30;
         public const double ContentWidth = PageWidth - 2 * Margin;
-        public const double DateColumn = 84;
+        /// <summary>Ancho de "Fecha": cabe el encabezado de dos meses ("Diciembre 2026 – Enero 2027") y "MIÉRCOLES 30/11".</summary>
+        public const double DateColumn = 108;
 
         /// <summary>Las columnas de total ("Hombre M", "Admisión") son más anchas que las de cantidades.</summary>
         public const double TotalColumn = 44;
@@ -175,7 +177,7 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
         public const double HeaderRowHeight = 15;
         public const double RowHeight = 14.5;
 
-        /// <summary>Las filas se achican hasta este alto para que el mes quepa en una hoja.</summary>
+        /// <summary>Las filas se achican hasta este alto para que el reporte quepa en una hoja.</summary>
         public const double MinRowHeight = 10.5;
 
         public const double FooterHeight = 34;
@@ -192,7 +194,7 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
     {
         EmbeddedFontResolver.EnsureRegistered();
         var report = print.Report;
-        var rows = Rows(report);
+        var weeks = RowsByWeek(report);
 
         using var document = new PdfDocument();
         document.Info.Title = $"Relación por vulnerabilidad - {report.Period}";
@@ -201,13 +203,24 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
         var fonts = new Fonts();
         using var headerImage = LoadImage(print.HeaderImage);
 
-        // El mes va en una sola hoja: si hay muchas filas (días con ingresos el fin de semana), se
-        // achican. Si ni así caben, sigue en otra hoja con el encabezado repetido.
+        // Un mes va en una sola hoja: si hay muchas filas (días con ingresos el fin de semana), se
+        // achican. Si ni así caben (dos meses), van a su alto normal en varias hojas con el encabezado
+        // repetido, sin cortar una semana entre dos hojas.
         var tableTop = HeaderHeight(headerImage) + 2 * Pdf.HeaderRowHeight;
         var available = Pdf.PageHeight - Pdf.Margin - Pdf.FooterHeight - tableTop;
-        var rowHeight = Math.Clamp(available / rows.Count, Pdf.MinRowHeight, Pdf.RowHeight);
-        var perPage = Math.Max(1, (int)(available / rowHeight));
-        var pages = rows.Chunk(perPage).ToList();
+        var count = weeks.Sum(week => week.Count);
+        List<List<Row>> pages;
+        double rowHeight;
+        if (count * Pdf.MinRowHeight <= available)
+        {
+            rowHeight = Math.Min(Pdf.RowHeight, available / count);
+            pages = [[.. weeks.SelectMany(week => week)]];
+        }
+        else
+        {
+            rowHeight = Pdf.RowHeight;
+            pages = Paginate(weeks, Math.Max(1, (int)(available / rowHeight)));
+        }
 
         for (var index = 0; index < pages.Count; index++)
         {
@@ -230,6 +243,34 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
         using var stream = new MemoryStream();
         document.Save(stream, false);
         return stream.ToArray();
+    }
+
+    /// <summary>
+    /// Reparte las semanas en hojas de <paramref name="perPage"/> filas: una semana que no cabe en lo que
+    /// queda de la hoja pasa entera a la siguiente (solo se corta si no cabe ni en una hoja sola).
+    /// </summary>
+    private static List<List<Row>> Paginate(List<List<Row>> weeks, int perPage)
+    {
+        var pages = new List<List<Row>> { new() };
+        foreach (var week in weeks)
+        {
+            if (pages[^1].Count > 0 && pages[^1].Count + week.Count > perPage)
+            {
+                pages.Add([]);
+            }
+
+            foreach (var row in week)
+            {
+                if (pages[^1].Count == perPage)
+                {
+                    pages.Add([]);
+                }
+
+                pages[^1].Add(row);
+            }
+        }
+
+        return pages;
     }
 
     private sealed class Fonts
@@ -296,8 +337,15 @@ internal sealed class AdmissionReportRenderer : IAdmissionReportRenderer
         var h = Pdf.HeaderRowHeight;
         var x = Pdf.Margin;
 
-        // Como la hoja: el mes sobre "Fecha".
-        Cell(gfx, x, y, Pdf.DateColumn, h, month, fonts.Header, HeaderFill, XStringAlignment.Center);
+        // Como la hoja: el mes (o los dos meses) sobre "Fecha"; si no cabe, con letra más chica.
+        var monthFont = fonts.Header;
+        var monthWidth = gfx.MeasureString(month, monthFont).Width;
+        if (monthWidth > Pdf.DateColumn - 6)
+        {
+            monthFont = new XFont(EmbeddedFontResolver.Family, monthFont.Size * (Pdf.DateColumn - 6) / monthWidth, XFontStyleEx.Bold);
+        }
+
+        Cell(gfx, x, y, Pdf.DateColumn, h, month, monthFont, HeaderFill, XStringAlignment.Center);
         Cell(gfx, x, y + h, Pdf.DateColumn, h, DateHeader, fonts.Header, HeaderFill, XStringAlignment.Center);
 
         // Fila 1: "Género" y "Condición" sobre sus columnas; MA, MAM, HA y HAM ocupan las dos filas.

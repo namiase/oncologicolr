@@ -115,16 +115,16 @@ public sealed partial class SocialReportService
             errors["to"] = ["Indique la fecha final."];
         }
 
-        // El reporte es mensual, como la hoja: el rango va dentro de un mismo mes.
+        // Como máximo dos meses: el de la fecha inicial y el siguiente (p. ej., del 16 de noviembre al 10 de diciembre).
         if (query is { From: { } from, To: { } to })
         {
             if (to < from)
             {
                 errors["to"] = ["La fecha final debe ser igual o posterior a la inicial."];
             }
-            else if (to.Year != from.Year || to.Month != from.Month)
+            else if (AdmissionReportBuilder.MonthsSpanned(from, to) > AdmissionReportBuilder.MaxMonths)
             {
-                errors["to"] = ["Las dos fechas deben ser del mismo mes."];
+                errors["to"] = ["Como máximo dos meses: la fecha final debe ser del mismo mes o del siguiente."];
             }
         }
 

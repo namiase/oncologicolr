@@ -25,6 +25,9 @@ import {
 
 const MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre']
 
+/** Meses de calendario que puede tomar el reporte: el de la fecha inicial y el siguiente (igual que la API). */
+const MAX_MONTHS = 2
+
 const pad = (n: number) => String(n).padStart(2, '0')
 const iso = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 const parts = (value: string) => value.split('-').map(Number) as [number, number, number]
@@ -35,21 +38,37 @@ const monthRange = (base: Date, offset = 0) => ({
   to: iso(new Date(base.getFullYear(), base.getMonth() + offset + 1, 0)),
 })
 
-/** Último día del mes de una fecha aaaa-mm-dd. */
-const endOfMonth = (value: string) => {
+/** Último día del mes de una fecha aaaa-mm-dd, corrido `offset` meses. */
+const endOfMonth = (value: string, offset = 0) => {
   const [y, m] = parts(value)
-  return iso(new Date(y, m, 0))
+  return iso(new Date(y, m + offset, 0))
 }
 
 /** "2026-11" de "2026-11-16". */
 const monthOf = (value: string) => value.slice(0, 7)
 
-/** "Noviembre 2026". */
-const monthLabel = (value: string) => {
-  const [y, m] = parts(value)
-  const name = MONTHS[m - 1] ?? ''
-  return `${name.charAt(0).toUpperCase()}${name.slice(1)} ${y}`
+/** Meses de calendario que toca el rango: 1 si las dos fechas son del mismo mes, 2 si la final es del siguiente… */
+const monthsSpanned = (from: string, to: string) => {
+  const [fy, fm] = parts(from)
+  const [ty, tm] = parts(to)
+  return (ty - fy) * 12 + tm - fm + 1
 }
+
+const monthName = (value: string) => {
+  const name = MONTHS[parts(value)[1] - 1] ?? ''
+  return `${name.charAt(0).toUpperCase()}${name.slice(1)}`
+}
+
+/** "Noviembre 2026", "Noviembre – Diciembre 2026" o "Diciembre 2026 – Enero 2027". */
+const rangeLabel = (from: string, to: string) => {
+  const [fy] = parts(from)
+  if (!to || monthOf(from) === monthOf(to) || to < from) return `${monthName(from)} ${fy}`
+  const [ty] = parts(to)
+  return fy === ty ? `${monthName(from)} – ${monthName(to)} ${ty}` : `${monthName(from)} ${fy} – ${monthName(to)} ${ty}`
+}
+
+/** El reporte toma dos meses (las fechas de cada día llevan su mes). */
+const spansTwoMonths = (report: AdmissionReport) => monthOf(report.from) !== monthOf(report.to)
 
 const formatDate = (value: string) => {
   const [y, m, d] = value.split('-')
@@ -67,8 +86,9 @@ const sumConditions = (a: AdmissionGroupCounts, b: AdmissionGroupCounts) => ({
 
 /**
  * Relación por vulnerabilidad: admisiones por género y edad (la hoja mensual de Trabajo Social), armada con las
- * entrevistas preliminares. A la izquierda el resumen y las semanas; a la derecha el mes, la
- * condición del mes por género, los informes por completar y las descargas.
+ * entrevistas preliminares. Toma un mes o, como máximo, dos (p. ej., del 16 de noviembre al 10 de
+ * diciembre). A la izquierda el resumen y las semanas; a la derecha las fechas, la condición por
+ * género, los informes por completar y las descargas.
  */
 export function ReportsPage() {
   const [initial] = useState(() => monthRange(new Date()))
@@ -81,13 +101,13 @@ export function ReportsPage() {
   const workerId = chosenWorker ?? context.data?.socialWorker?.id ?? ''
   const [downloading, setDownloading] = useState<AdmissionReportFormat | null>(null)
 
-  // El reporte es mensual, como la hoja: las dos fechas van en el mismo mes.
+  // Como máximo dos meses: la fecha final va en el mes de la inicial o en el siguiente.
   const rangeError = !from || !to
     ? 'Indique las dos fechas.'
-    : monthOf(to) !== monthOf(from)
-      ? 'Las dos fechas deben ser del mismo mes.'
-      : to < from
-        ? 'Debe ser igual o posterior a la fecha inicial.'
+    : to < from
+      ? 'Debe ser igual o posterior a la fecha inicial.'
+      : monthsSpanned(from, to) > MAX_MONTHS
+        ? 'Como máximo dos meses: la fecha final debe ser del mismo mes o del siguiente.'
         : null
   const params = { from, to, socialWorkerId: workerId || undefined }
   // Se espera a saber la trabajadora del usuario, para no pedir primero el de todas.
@@ -107,7 +127,10 @@ export function ReportsPage() {
 
   return (
     <>
-      <PageHeader title="Relación por vulnerabilidad" description="Admisiones del mes por género, edad y tipo de condición." />
+      <PageHeader
+        title="Relación por vulnerabilidad"
+        description="Admisiones de un mes (o de hasta dos) por género, edad y tipo de condición."
+      />
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_19rem]">
         <div className={cn('min-w-0 space-y-4', report.isPlaceholderData && 'opacity-60')}>
           {report.isPending && !rangeError ? (
@@ -122,7 +145,7 @@ export function ReportsPage() {
               <WeeksList key={`${data.from}|${data.to}`} report={data} />
             </>
           ) : (
-            <Card className="p-4 text-sm text-slate-500">Elija las fechas del mes para ver el reporte.</Card>
+            <Card className="p-4 text-sm text-slate-500">Elija las fechas para ver el reporte.</Card>
           )}
         </div>
 
@@ -146,7 +169,7 @@ export function ReportsPage() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Resumen: admisiones del mes y mujeres · hombres
+// Resumen: admisiones del mes (o del período de dos meses) y mujeres · hombres
 // ---------------------------------------------------------------------------------------------
 
 /** Línea con las admisiones de cada día del reporte (decorativa: el número va al lado). */
@@ -171,7 +194,9 @@ function SummaryStrip({ report }: { report: AdmissionReport }) {
   return (
     <Card className="grid sm:grid-cols-2">
       <div className="px-5 py-4">
-        <p className="text-[13px] font-semibold text-slate-500">Admisiones del mes</p>
+        <p className="text-[13px] font-semibold text-slate-500">
+          {spansTwoMonths(report) ? 'Admisiones del período' : 'Admisiones del mes'}
+        </p>
         <div className="flex items-center gap-4">
           <p className="text-3xl font-extrabold tracking-tight text-slate-900 tabular-nums">{admissions}</p>
           <Sparkline values={perDay} />
@@ -221,13 +246,27 @@ function defaultOpenWeek(weeks: AdmissionReportWeek[]) {
   return Math.max(0, index)
 }
 
-const weekRange = (week: AdmissionReportWeek, month: string) => {
-  const first = week.days[0]
-  const last = week.days.at(-1)
+/** "del 16 al 22 de noviembre" o, si la semana cruza de un mes al otro, "del 30 de noviembre al 6 de diciembre". */
+const weekRange = (week: AdmissionReportWeek) => {
+  const first = week.days[0]?.date
+  const last = week.days.at(-1)?.date
   if (!first || !last) return ''
-  return first.date === last.date
-    ? `el ${dayOf(first.date)} de ${month}`
-    : `del ${dayOf(first.date)} al ${dayOf(last.date)} de ${month}`
+  const month = (value: string) => MONTHS[parts(value)[1] - 1] ?? ''
+  if (first === last) return `el ${dayOf(first)} de ${month(first)}`
+  return monthOf(first) === monthOf(last)
+    ? `del ${dayOf(first)} al ${dayOf(last)} de ${month(last)}`
+    : `del ${dayOf(first)} de ${month(first)} al ${dayOf(last)} de ${month(last)}`
+}
+
+/** Días de la semana para su botón: "16–22" o, en un reporte de dos meses, "16–22 nov" y "30 nov–6 dic". */
+const weekDays = (week: AdmissionReportWeek, withMonth: boolean) => {
+  const first = week.days[0]?.date
+  const last = week.days.at(-1)?.date
+  if (!first || !last) return ''
+  const day = (value: string, month: boolean) => (month ? `${dayOf(value)} ${MONTHS[parts(value)[1] - 1]?.slice(0, 3)}` : `${dayOf(value)}`)
+  if (first === last) return day(first, withMonth)
+  const crosses = monthOf(first) !== monthOf(last)
+  return `${day(first, crosses)}–${day(last, withMonth)}`
 }
 
 const extremePoverty = (week: AdmissionReportWeek) =>
@@ -235,7 +274,7 @@ const extremePoverty = (week: AdmissionReportWeek) =>
 
 function WeeksList({ report }: { report: AdmissionReport }) {
   const [open, setOpen] = useState(() => new Set([defaultOpenWeek(report.weeks)]))
-  const month = MONTHS[parts(report.from)[1] - 1] ?? ''
+  const twoMonths = spansTwoMonths(report)
   const all = report.weeks.length
   const toggle = (index: number) =>
     setOpen((current) => {
@@ -270,13 +309,14 @@ function WeeksList({ report }: { report: AdmissionReport }) {
   return (
     <>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="Semanas a mostrar">
-        {chip('Todo el mes', open.size === all, () => setOpen(new Set(report.weeks.map((_, index) => index))))}
-        {report.weeks.map((week, index) => {
-          const first = week.days[0]
-          const last = week.days.at(-1)
-          const days = first && last && first.date !== last.date ? `${dayOf(first.date)}–${dayOf(last.date)}` : first ? `${dayOf(first.date)}` : ''
-          return chip(`Semana ${index + 1} · ${days}`, open.size === 1 && open.has(index) && all > 1, () => setOpen(new Set([index])))
-        })}
+        {chip(twoMonths ? 'Todo el período' : 'Todo el mes', open.size === all, () =>
+          setOpen(new Set(report.weeks.map((_, index) => index))),
+        )}
+        {report.weeks.map((week, index) =>
+          chip(`Semana ${index + 1} · ${weekDays(week, twoMonths)}`, open.size === 1 && open.has(index) && all > 1, () =>
+            setOpen(new Set([index])),
+          ),
+        )}
       </div>
 
       {report.weeks.map((week, index) => {
@@ -296,7 +336,7 @@ function WeeksList({ report }: { report: AdmissionReport }) {
                 <ChevronRight className={cn('size-4 transition-transform', expanded && 'rotate-90')} />
               </span>
               <span className="font-bold text-slate-900">{title}</span>
-              <span className="text-slate-500">{weekRange(week, month)}</span>
+              <span className="text-slate-500">{weekRange(week)}</span>
               {!expanded && (
                 <span className="flex gap-3 text-[13px] text-slate-500">
                   <span>
@@ -316,7 +356,7 @@ function WeeksList({ report }: { report: AdmissionReport }) {
             </button>
             {expanded && (
               <div id={panelId} className="border-t border-slate-200">
-                <WeekTable month={report.month} week={week} caption={`${title}, ${weekRange(week, month)}`} />
+                <WeekTable month={report.month} week={week} caption={`${title}, ${weekRange(week)}`} />
               </div>
             )}
           </Card>
@@ -356,7 +396,7 @@ function WeeksList({ report }: { report: AdmissionReport }) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Panel derecho: mes, condición del mes, pendientes y descargas
+// Panel derecho: fechas, condición por género, pendientes y descargas
 // ---------------------------------------------------------------------------------------------
 
 interface ReportPanelProps {
@@ -380,9 +420,9 @@ function ReportPanel({ from, to, rangeError, workerId, report, downloading, onRa
     const range = monthRange(base, offset)
     onRange(range.from, range.to)
   }
-  /** Al cambiar la fecha inicial, la final se ajusta si queda en otro mes o antes. */
+  /** Al cambiar la fecha inicial, la final pasa al fin de ese mes si queda antes o a más de dos meses. */
   const changeFrom = (value: string) =>
-    onRange(value, value && (!to || monthOf(to) !== monthOf(value) || to < value) ? endOfMonth(value) : to)
+    onRange(value, value && (!to || to < value || monthsSpanned(value, to) > MAX_MONTHS) ? endOfMonth(value) : to)
   const incomplete = report?.incomplete ?? []
 
   return (
@@ -392,8 +432,8 @@ function ReportPanel({ from, to, rangeError, workerId, report, downloading, onRa
           <Button variant="secondary" size="icon" aria-label="Mes anterior" onClick={() => step(-1)}>
             <ChevronLeft className="size-4" />
           </Button>
-          <p className="text-base font-extrabold text-slate-900" aria-live="polite">
-            {from ? monthLabel(from) : 'Elija el mes'}
+          <p className="min-w-0 text-center text-base leading-snug font-extrabold text-balance text-slate-900" aria-live="polite">
+            {from ? rangeLabel(from, to) : 'Elija el mes'}
           </p>
           <Button variant="secondary" size="icon" aria-label="Mes siguiente" onClick={() => step(1)}>
             <ChevronRight className="size-4" />
@@ -409,7 +449,7 @@ function ReportPanel({ from, to, rangeError, workerId, report, downloading, onRa
               type="date"
               value={to}
               min={from || undefined}
-              max={from ? endOfMonth(from) : undefined}
+              max={from ? endOfMonth(from, MAX_MONTHS - 1) : undefined}
               required
               invalid={Boolean(rangeError)}
               aria-describedby={rangeError ? 'admissions-range-error' : undefined}
@@ -438,7 +478,7 @@ function ReportPanel({ from, to, rangeError, workerId, report, downloading, onRa
       {report && (
         <section aria-labelledby="admissions-conditions" className="border-b border-slate-100 p-4">
           <h2 id="admissions-conditions" className="mb-3 text-sm font-bold text-slate-900">
-            Condición del mes
+            {spansTwoMonths(report) ? 'Condición del período' : 'Condición del mes'}
           </h2>
           <div className="grid grid-cols-2 gap-2">
             <GenderConditions label="Mujeres" total={report.total.women} counts={report.total.womenConditions} tone="women" />

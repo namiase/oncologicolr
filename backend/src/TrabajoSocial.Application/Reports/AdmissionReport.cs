@@ -52,8 +52,11 @@ public sealed record AdmissionReportIncomplete(
     IReadOnlyList<string> Missing,
     bool CanEdit);
 
-/// <param name="Month">Mes del reporte, "Diciembre 2026" (va sobre "Fecha", como en la hoja).</param>
-/// <param name="Period">"Diciembre 2026" si es el mes completo; si no, "01/12/2026 al 15/12/2026".</param>
+/// <param name="Month">
+/// Meses del reporte (va sobre "Fecha", como en la hoja): "Diciembre 2026", "Noviembre – Diciembre 2026" o
+/// "Diciembre 2026 – Enero 2027".
+/// </param>
+/// <param name="Period">Los meses si el rango los toma completos; si no, "16/11/2026 al 10/12/2026".</param>
 /// <param name="SocialWorkerName">Trabajadora filtrada; null = todas.</param>
 public sealed record AdmissionReportDto(
     DateOnly From,
@@ -105,6 +108,9 @@ public static class AdmissionReportBuilder
     public const string WomanCode = "F";
     public const string ManCode = "M";
 
+    /// <summary>Meses de calendario que puede tomar un reporte: el de la fecha inicial y el siguiente.</summary>
+    public const int MaxMonths = 2;
+
     private static readonly string[] DayNames = ["DOMINGO", "LUNES", "MARTES", "MIÉRCOLES", "JUEVES", "VIERNES", "SÁBADO"];
 
     private static readonly string[] MonthNames =
@@ -119,12 +125,14 @@ public static class AdmissionReportBuilder
             .GroupBy(r => r.AdmissionDate)
             .ToDictionary(g => g.Key, g => g.ToList());
 
+        // Con dos meses los números de día se repiten: cada día lleva también su mes ("LUNES 30/11").
+        var withMonth = MonthsSpanned(from, to) > 1;
         var weeks = new List<AdmissionReportWeek>();
         var total = new Counter();
         var day = from;
         while (day <= to)
         {
-            // Semana de lunes a domingo, recortada al rango.
+            // Semana de lunes a domingo, recortada al rango (con dos meses, la que cruza de un mes al otro va entera).
             var weekEnd = day.AddDays(6 - DaysFromMonday(day));
             if (weekEnd > to)
             {
@@ -150,7 +158,7 @@ public static class AdmissionReportBuilder
                     total.Add(row);
                 }
 
-                days.Add(new AdmissionReportDay(d, DayLabel(d), counter.ToCounts()));
+                days.Add(new AdmissionReportDay(d, DayLabel(d, withMonth), counter.ToCounts()));
             }
 
             if (days.Count > 0)
@@ -171,24 +179,43 @@ public static class AdmissionReportBuilder
             .ToList();
 
         return new AdmissionReportDto(
-            from, to, MonthName(from), Period(from, to), socialWorkerName, weeks, total.ToCounts(), incomplete);
+            from, to, MonthName(from, to), Period(from, to), socialWorkerName, weeks, total.ToCounts(), incomplete);
     }
+
+    /// <summary>Meses de calendario que toca el rango: 1 si las dos fechas son del mismo mes, 2 si la final es del siguiente…</summary>
+    public static int MonthsSpanned(DateOnly from, DateOnly to) => (to.Year - from.Year) * 12 + to.Month - from.Month + 1;
 
     /// <summary>"Diciembre 2026".</summary>
     public static string MonthName(DateOnly date) => $"{MonthNames[date.Month - 1]} {date.Year}";
 
-    /// <summary>"Diciembre 2026" si el rango es el mes completo; si no, "01/12/2026 al 15/12/2026".</summary>
+    /// <summary>"Diciembre 2026", "Noviembre – Diciembre 2026" o, si cambia el año, "Diciembre 2026 – Enero 2027".</summary>
+    public static string MonthName(DateOnly from, DateOnly to)
+    {
+        if (MonthsSpanned(from, to) <= 1)
+        {
+            return MonthName(from);
+        }
+
+        return from.Year == to.Year ? $"{MonthNames[from.Month - 1]} – {MonthName(to)}" : $"{MonthName(from)} – {MonthName(to)}";
+    }
+
+    /// <summary>
+    /// Los meses si el rango los toma completos (del día 1 al último día del mes final): "Diciembre 2026" o
+    /// "Noviembre – Diciembre 2026"; si no, "16/11/2026 al 10/12/2026".
+    /// </summary>
     public static string Period(DateOnly from, DateOnly to)
     {
-        var wholeMonth = from.Day == 1 && to.Year == from.Year && to.Month == from.Month
-                         && to.Day == DateTime.DaysInMonth(to.Year, to.Month);
-        return wholeMonth ? MonthName(from) : $"{FormatDate(from)} al {FormatDate(to)}";
+        var wholeMonths = from.Day == 1 && to >= from && to.Day == DateTime.DaysInMonth(to.Year, to.Month);
+        return wholeMonths ? MonthName(from, to) : $"{FormatDate(from)} al {FormatDate(to)}";
     }
 
     public static string FormatDate(DateOnly date) => date.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
 
-    /// <summary>"LUNES 16", como en la hoja.</summary>
-    public static string DayLabel(DateOnly date) => $"{DayNames[(int)date.DayOfWeek]} {date.Day}";
+    /// <summary>"LUNES 16", como en la hoja; con <paramref name="withMonth"/> (reporte de dos meses), "MARTES 01/12".</summary>
+    public static string DayLabel(DateOnly date, bool withMonth = false)
+        => withMonth
+            ? $"{DayNames[(int)date.DayOfWeek]} {date.Day:00}/{date.Month:00}"
+            : $"{DayNames[(int)date.DayOfWeek]} {date.Day}";
 
     private static int DaysFromMonday(DateOnly date) => ((int)date.DayOfWeek + 6) % 7;
 

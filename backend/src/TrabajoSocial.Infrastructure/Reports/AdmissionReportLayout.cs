@@ -103,17 +103,30 @@ internal static class AdmissionReportLayout
     public sealed record Row(string Label, AdmissionCounts Counts, RowKind Kind);
 
     /// <summary>Filas de la tabla: los días de cada semana, su total y al final el total general.</summary>
-    public static List<Row> Rows(AdmissionReportDto report)
+    public static List<Row> Rows(AdmissionReportDto report) => [.. RowsByWeek(report).SelectMany(week => week)];
+
+    /// <summary>
+    /// Las mismas filas agrupadas por semana (sus días y su TOTAL); la última semana lleva también el
+    /// total general, para que el PDF no lo deje solo en una hoja.
+    /// </summary>
+    public static List<List<Row>> RowsByWeek(AdmissionReportDto report)
     {
-        var rows = new List<Row>();
-        foreach (var week in report.Weeks)
+        var weeks = report.Weeks
+            .Select(week => week.Days.Select(day => new Row(day.Label, day.Counts, RowKind.Day))
+                .Append(new Row(WeekTotal, week.Total, RowKind.WeekTotal))
+                .ToList())
+            .ToList();
+        var grandTotal = new Row(GrandTotal, report.Total, RowKind.GrandTotal);
+        if (weeks.Count == 0)
         {
-            rows.AddRange(week.Days.Select(day => new Row(day.Label, day.Counts, RowKind.Day)));
-            rows.Add(new Row(WeekTotal, week.Total, RowKind.WeekTotal));
+            weeks.Add([grandTotal]);
+        }
+        else
+        {
+            weeks[^1].Add(grandTotal);
         }
 
-        rows.Add(new Row(GrandTotal, report.Total, RowKind.GrandTotal));
-        return rows;
+        return weeks;
     }
 
     public static string SocialWorkerLine(AdmissionReportDto report)

@@ -96,6 +96,36 @@ public sealed class AdmissionReportTests
         Assert.Equal("Diciembre 2026", AdmissionReportBuilder.Period(new DateOnly(2026, 12, 1), new DateOnly(2026, 12, 31)));
         Assert.Equal("16/11/2026 al 30/11/2026", AdmissionReportBuilder.Period(Monday, new DateOnly(2026, 11, 30)));
         Assert.Equal("Noviembre 2026", AdmissionReportBuilder.Build(Monday, new DateOnly(2026, 11, 30), null, []).Month);
+
+        // Dos meses completos, también si cambia el año.
+        Assert.Equal("Noviembre – Diciembre 2026", AdmissionReportBuilder.Period(new DateOnly(2026, 11, 1), new DateOnly(2026, 12, 31)));
+        Assert.Equal("Diciembre 2026 – Enero 2027", AdmissionReportBuilder.Period(new DateOnly(2026, 12, 1), new DateOnly(2027, 1, 31)));
+        Assert.Equal("16/11/2026 al 10/12/2026", AdmissionReportBuilder.Period(Monday, new DateOnly(2026, 12, 10)));
+    }
+
+    [Fact]
+    public void A_two_month_report_keeps_the_week_that_crosses_months_and_shows_the_month_of_each_day()
+    {
+        var rows = new[]
+        {
+            Row(new DateOnly(2026, 11, 30), "F", Born(40), ConditionType.Poverty), // lunes 30 de noviembre
+            Row(new DateOnly(2026, 12, 2), "M", Born(60), ConditionType.ExtremePoverty), // miércoles 2 de diciembre
+            Row(new DateOnly(2026, 12, 10), "F", Born(30), ConditionType.NotApplicable) // jueves 10 de diciembre
+        };
+
+        // Del 16 de noviembre al 10 de diciembre.
+        var report = AdmissionReportBuilder.Build(Monday, new DateOnly(2026, 12, 10), null, rows);
+
+        Assert.Equal("Noviembre – Diciembre 2026", report.Month);
+        Assert.Equal("16/11/2026 al 10/12/2026", report.Period);
+        Assert.Equal(4, report.Weeks.Count);
+        Assert.Equal(["LUNES 16/11", "MARTES 17/11", "MIÉRCOLES 18/11", "JUEVES 19/11"], report.Weeks[0].Days.Select(d => d.Label));
+        // La semana del 30 de noviembre al 6 de diciembre va entera.
+        Assert.Equal(["LUNES 30/11", "MARTES 01/12", "MIÉRCOLES 02/12", "JUEVES 03/12"], report.Weeks[2].Days.Select(d => d.Label));
+        Assert.Equal(2, report.Weeks[2].Total.Admissions);
+        Assert.Equal(["LUNES 07/12", "MARTES 08/12", "MIÉRCOLES 09/12", "JUEVES 10/12"], report.Weeks[3].Days.Select(d => d.Label));
+        Assert.Equal(3, report.Total.Admissions);
+        Assert.Equal(1, report.Total.OlderMen.ExtremePoverty);
     }
 
     [Fact]
@@ -140,23 +170,28 @@ public sealed class AdmissionReportTests
     }
 
     [Fact]
-    public async Task The_date_range_is_required_and_within_one_month()
+    public async Task The_date_range_is_required_and_takes_at_most_two_months()
     {
         await using var host = await TestHost.CreateAsync();
         ActAs(host, await UserId(host, "admin"), "admin");
 
+        Task<AdmissionReportDto> Get(DateOnly? from, DateOnly? to) => host.RunAsync(sp =>
+            sp.GetRequiredService<ISocialReportService>().GetAdmissionReportAsync(new AdmissionReportQuery { From = from, To = to }));
+
         async Task<string[]> Errors(DateOnly? from, DateOnly? to)
         {
-            var error = await Assert.ThrowsAsync<ValidationException>(() => host.RunAsync(sp =>
-                sp.GetRequiredService<ISocialReportService>().GetAdmissionReportAsync(new AdmissionReportQuery { From = from, To = to })));
+            var error = await Assert.ThrowsAsync<ValidationException>(() => Get(from, to));
             return [.. error.Errors.Keys.Order()];
         }
 
         Assert.Equal(["from", "to"], await Errors(null, null));
         Assert.Equal(["to"], await Errors(Monday, Monday.AddDays(-1)));
-        // Como la hoja, el reporte es de un solo mes: no se puede tomar junio con julio.
-        Assert.Equal(["to"], await Errors(new DateOnly(2026, 6, 20), new DateOnly(2026, 7, 5)));
+        // Como máximo dos meses: el de la fecha inicial y el siguiente.
+        Assert.Equal(["to"], await Errors(new DateOnly(2026, 6, 20), new DateOnly(2026, 8, 1)));
         Assert.Equal(["to"], await Errors(new DateOnly(2025, 11, 1), new DateOnly(2026, 11, 30)));
+
+        Assert.Equal("16/11/2026 al 10/12/2026", (await Get(Monday, new DateOnly(2026, 12, 10))).Period);
+        Assert.Equal("Diciembre 2026 – Enero 2027", (await Get(new DateOnly(2026, 12, 1), new DateOnly(2027, 1, 31))).Period);
     }
 
     /// <summary>
@@ -193,6 +228,40 @@ public sealed class AdmissionReportTests
             .GetRequiredService<IAdmissionReportRenderer>();
         File.WriteAllBytes(Path.Combine(folder, "relacion-vulnerabilidad.pdf"), renderer.RenderPdf(print));
         File.WriteAllBytes(Path.Combine(folder, "relacion-vulnerabilidad.xlsx"), renderer.RenderExcel(print));
+
+        // Dos meses completos (noviembre y diciembre): el PDF sigue en una segunda hoja.
+        var twoMonths = AdmissionReportBuilder.Build(new DateOnly(2026, 11, 1), new DateOnly(2026, 12, 31), null, rows);
+        var twoMonthsPrint = new AdmissionReportPrint(twoMonths, "Instituto de Oncología Dr. Luis Razetti", null);
+        File.WriteAllBytes(Path.Combine(folder, "relacion-vulnerabilidad-2-meses.pdf"), renderer.RenderPdf(twoMonthsPrint));
+        File.WriteAllBytes(Path.Combine(folder, "relacion-vulnerabilidad-2-meses.xlsx"), renderer.RenderExcel(twoMonthsPrint));
+    }
+
+    [Fact]
+    public void A_two_month_pdf_continues_on_another_page_and_the_excel_shows_both_months()
+    {
+        // Ingresos todos los días de noviembre y diciembre: la tabla no cabe en una hoja.
+        var rows = Enumerable.Range(0, 61)
+            .Select(i => Row(new DateOnly(2026, 11, 1).AddDays(i), i % 2 == 0 ? "F" : "M", Born(40), ConditionType.Poverty, $"{i}"))
+            .ToList();
+        var report = AdmissionReportBuilder.Build(new DateOnly(2026, 11, 1), new DateOnly(2026, 12, 31), null, rows);
+        var print = new AdmissionReportPrint(report, "Instituto de Oncología Dr. Luis Razetti", null);
+        var renderer = new ServiceCollection()
+            .AddInfrastructureServices(new ConfigurationBuilder().Build())
+            .BuildServiceProvider()
+            .GetRequiredService<IAdmissionReportRenderer>();
+
+        using (var document = PdfReader.Open(new MemoryStream(renderer.RenderPdf(print)), PdfDocumentOpenMode.Import))
+        {
+            Assert.True(document.PageCount > 1);
+        }
+
+        using var workbook = new XLWorkbook(new MemoryStream(renderer.RenderExcel(print)));
+        var sheet = workbook.Worksheet("Relación por vulnerabilidad");
+        Assert.Equal("Período: Noviembre – Diciembre 2026 · Trabajadora social: todas", sheet.Cell(3, 1).GetString());
+        Assert.Equal("Noviembre – Diciembre 2026", sheet.Cell(5, 1).GetString());
+        Assert.Contains(sheet.Column(1).CellsUsed(), c => c.GetString() == "MARTES 01/12");
+        var total = sheet.Column(1).CellsUsed().Single(c => c.GetString() == "TOTAL GENERAL").Address.RowNumber;
+        Assert.Equal(61, sheet.Cell(total, 20).GetValue<int>());
     }
 
     [Fact]

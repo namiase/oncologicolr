@@ -21,7 +21,7 @@ public sealed class ReportsController(ISocialReportService reports) : Controller
 {
     private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-    /// <summary>Reporte de admisiones del rango ?from=aaaa-mm-dd&amp;to=aaaa-mm-dd (ambas del mismo mes).</summary>
+    /// <summary>Reporte de admisiones del rango ?from=aaaa-mm-dd&amp;to=aaaa-mm-dd (como máximo dos meses: la final, del mismo mes o del siguiente).</summary>
     [HttpGet("admissions")]
     [HasPermission(MenuCodes.Reports, PermissionAction.View)]
     public async Task<ActionResult<AdmissionReportDto>> GetAdmissions([FromQuery] AdmissionReportQuery query, CancellationToken ct)
