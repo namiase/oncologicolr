@@ -3,6 +3,8 @@ import { z } from 'zod'
 // Mismas reglas que backend/src/TrabajoSocial.Application/Users/PasswordPolicy.cs: si cambian allá, cambiarlas aquí.
 export const PASSWORD_MIN_LENGTH = 8
 export const PASSWORD_MAX_LENGTH = 128
+/** Máximo del nombre de usuario (UserDtos y AuthDtos en el backend). */
+export const USERNAME_MAX_LENGTH = 50
 
 export const PASSWORD_HINT = `Mínimo ${PASSWORD_MIN_LENGTH} caracteres, con al menos una letra y un número, sin incluir el nombre de usuario.`
 

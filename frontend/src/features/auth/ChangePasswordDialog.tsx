@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { PasswordField } from '@/components/ui/PasswordFields'
-import { containsUsername, PASSWORD_HINT, passwordRule, USERNAME_IN_PASSWORD } from '@/features/users/passwordRules'
+import { containsUsername, PASSWORD_HINT, PASSWORD_MAX_LENGTH, passwordRule, USERNAME_IN_PASSWORD } from '@/features/users/passwordRules'
 import { usersApi } from '@/features/users/usersApi'
 import { refreshSession } from '@/lib/api'
 import { getErrorMessage, getFieldErrors } from '@/lib/errors'
@@ -97,9 +97,21 @@ export function ChangePasswordDialog({ onClose = () => {}, required = false }: C
           error={errors.currentPassword}
           autoComplete="current-password"
           autoFocus
+          maxLength={PASSWORD_MAX_LENGTH}
         />
-        <PasswordField label="Nueva contraseña" registration={register('newPassword')} error={errors.newPassword} hint={PASSWORD_HINT} />
-        <PasswordField label="Confirmar nueva contraseña" registration={register('confirmPassword')} error={errors.confirmPassword} />
+        <PasswordField
+          label="Nueva contraseña"
+          registration={register('newPassword')}
+          error={errors.newPassword}
+          hint={PASSWORD_HINT}
+          maxLength={PASSWORD_MAX_LENGTH}
+        />
+        <PasswordField
+          label="Confirmar nueva contraseña"
+          registration={register('confirmPassword')}
+          error={errors.confirmPassword}
+          maxLength={PASSWORD_MAX_LENGTH}
+        />
       </form>
     </Modal>
   )

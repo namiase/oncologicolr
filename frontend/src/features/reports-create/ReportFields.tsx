@@ -251,6 +251,8 @@ export function ChoiceField({
                   displayValue={isOther(field.value as string) ? newValueLabel(otherField.value as string) : undefined}
                   options={withoutGenericOther(options, field.value as string)}
                   others={others}
+                  // Lo que se escribe en la búsqueda se puede agregar como valor nuevo: mismo máximo.
+                  searchMaxLength={otherMax}
                   placeholder={placeholder}
                   emptyLabel={emptyLabel ?? undefined}
                   loading={loading}
@@ -448,12 +450,14 @@ function PhoneRowFields({ control, errors, name, index, areaCodes, loading, owne
               inputMode="numeric"
               autoComplete="off"
               placeholder="1234567"
-              className="w-auto min-w-28 flex-1 sm:w-32 sm:flex-none"
+              maxLength={LIMITS.phoneNumber}
+              // El ancho va en el contenedor del campo y su contador "0 / 7".
+              containerClassName="w-auto min-w-28 flex-1 sm:w-32 sm:flex-none"
               value={field.value}
               invalid={invalid('number')}
               aria-describedby={describe}
               onBlur={field.onBlur}
-              onChange={(e) => field.onChange(digitsOnly(e.target.value, 7))}
+              onChange={(e) => field.onChange(digitsOnly(e.target.value, LIMITS.phoneNumber))}
             />
           )}
         />

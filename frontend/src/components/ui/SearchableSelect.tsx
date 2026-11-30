@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { Check, ChevronDown, Plus, Search } from 'lucide-react'
 import { cn } from '@/lib/cn'
+import { CharCounter } from './CharCounter'
 import { controlClass } from './fieldStyles'
 
 export interface SearchableOption {
@@ -51,6 +52,8 @@ interface SearchableSelectProps {
    * campo se abre filtrando y Enter elige. Sin indicarlo, las listas cortas se abren sin búsqueda.
    */
   searchable?: boolean
+  /** Máximo de la búsqueda, con contador, cuando lo escrito se puede agregar como valor nuevo ("Otros"). */
+  searchMaxLength?: number
   className?: string
   ref?: Ref<HTMLButtonElement>
 }
@@ -107,6 +110,7 @@ export function SearchableSelect({
   required,
   displayValue,
   searchable: forceSearch,
+  searchMaxLength,
   autoFocus,
   className,
   ref,
@@ -122,6 +126,7 @@ export function SearchableSelect({
   const searchRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLUListElement>(null)
   const listId = useId()
+  const searchMaxId = useId()
 
   const setTrigger = useCallback(
     (element: HTMLButtonElement | null) => {
@@ -356,24 +361,29 @@ export function SearchableSelect({
           }}
         >
           {searchable && (
-            <div className="relative border-b border-slate-200 p-2">
-              <Search className="pointer-events-none absolute top-1/2 left-4.5 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
-              <input
-                ref={searchRef}
-                type="text"
-                role="combobox"
-                aria-expanded
-                aria-controls={listId}
-                aria-autocomplete="list"
-                aria-activedescendant={items[active] ? optionId(active) : undefined}
-                aria-label={fieldName ? `Buscar en ${fieldName}` : 'Buscar'}
-                autoComplete="off"
-                placeholder="Buscar…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={onListKeyDown}
-                className="h-11 w-full rounded-lg border-0 bg-slate-50 lg:h-9 pr-3 pl-8 text-sm text-slate-900 ring-1 ring-control ring-inset placeholder:text-slate-500 focus:ring-2 focus:ring-brand-600 focus:outline-none"
-              />
+            <div className="border-b border-slate-200 p-2">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400" aria-hidden />
+                <input
+                  ref={searchRef}
+                  type="text"
+                  role="combobox"
+                  aria-expanded
+                  aria-controls={listId}
+                  aria-autocomplete="list"
+                  aria-activedescendant={items[active] ? optionId(active) : undefined}
+                  aria-label={fieldName ? `Buscar en ${fieldName}` : 'Buscar'}
+                  aria-describedby={searchMaxLength !== undefined ? searchMaxId : undefined}
+                  autoComplete="off"
+                  placeholder="Buscar…"
+                  value={query}
+                  maxLength={searchMaxLength}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={onListKeyDown}
+                  className="h-11 w-full rounded-lg border-0 bg-slate-50 lg:h-9 pr-3 pl-8 text-sm text-slate-900 ring-1 ring-control ring-inset placeholder:text-slate-500 focus:ring-2 focus:ring-brand-600 focus:outline-none"
+                />
+              </div>
+              {searchMaxLength !== undefined && <CharCounter id={searchMaxId} length={query.length} max={searchMaxLength} />}
             </div>
           )}
 

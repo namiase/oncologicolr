@@ -1,7 +1,5 @@
-import type { ComponentProps, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Card } from '@/components/ui/Feedback'
-import { Textarea } from '@/components/ui/Input'
-import { cn } from '@/lib/cn'
 
 /** Sección numerada del formulario, en el mismo orden que el formulario en papel. */
 export function Section({
@@ -36,31 +34,5 @@ export function Section({
         <div className="grid gap-x-4 gap-y-5 sm:grid-cols-2 lg:grid-cols-6">{children}</div>
       </section>
     </Card>
-  )
-}
-
-/** Área de texto con contador de caracteres (el límite asegura que el PDF quepa en 2 hojas). */
-export function CountedTextarea({
-  value,
-  maxLength,
-  counterId,
-  className,
-  ...props
-}: ComponentProps<'textarea'> & { value: string; maxLength: number; counterId: string; invalid?: boolean }) {
-  const near = value.length >= maxLength * 0.9
-  return (
-    // El contador va debajo, no dentro: dentro tapaba el asa para agrandar y el texto pasaba por debajo.
-    <div>
-      <Textarea value={value} maxLength={maxLength} className={className} {...props} />
-      <p
-        id={counterId}
-        className={cn(
-          'mt-1 text-right text-xs tabular-nums',
-          near ? 'font-semibold text-amber-700 dark:text-amber-400' : 'text-slate-500',
-        )}
-      >
-        {value.length.toLocaleString('es-VE')} / {maxLength.toLocaleString('es-VE')}
-      </p>
-    </div>
   )
 }

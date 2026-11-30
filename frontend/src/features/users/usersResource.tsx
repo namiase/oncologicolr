@@ -4,7 +4,14 @@ import type { CrudEntity, CrudResource, RowAction } from '@/components/crud'
 import { Badge, StatusBadge } from '@/components/ui/Badge'
 import { formatDateTime } from '@/lib/format'
 import { ACTIVE_STATUS_ID, type CurrentUser } from '@/types/api'
-import { containsUsername, PASSWORD_HINT, passwordRule, USERNAME_IN_PASSWORD } from './passwordRules'
+import {
+  containsUsername,
+  PASSWORD_HINT,
+  PASSWORD_MAX_LENGTH,
+  passwordRule,
+  USERNAME_IN_PASSWORD,
+  USERNAME_MAX_LENGTH,
+} from './passwordRules'
 
 export interface UserItem extends CrudEntity {
   username: string
@@ -156,7 +163,7 @@ export function buildUsersResource({
         label: 'Usuario',
         type: 'text',
         required: true,
-        maxLength: 50,
+        maxLength: USERNAME_MAX_LENGTH,
         readOnlyOnEdit: true,
         autoComplete: 'off',
         hint: 'Con el que inicia sesión. No se puede cambiar después.',
@@ -190,10 +197,18 @@ export function buildUsersResource({
         label: 'Contraseña',
         type: 'password',
         required: true,
+        maxLength: PASSWORD_MAX_LENGTH,
         only: 'create',
         hint: `${PASSWORD_HINT} Es temporal: el usuario deberá cambiarla en su primer ingreso.`,
       },
-      { name: 'confirmPassword', label: 'Confirmar contraseña', type: 'password', required: true, only: 'create' },
+      {
+        name: 'confirmPassword',
+        label: 'Confirmar contraseña',
+        type: 'password',
+        required: true,
+        maxLength: PASSWORD_MAX_LENGTH,
+        only: 'create',
+      },
     ],
     schema: editSchema,
     createSchema,

@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { useLookup } from '@/components/crud/useCrudResource'
 import { Button } from '@/components/ui/Button'
 import { Field } from '@/components/ui/Field'
-import { Input } from '@/components/ui/Input'
+import { Input, Textarea } from '@/components/ui/Input'
 import { Modal } from '@/components/ui/Modal'
 import type { SearchableOption } from '@/components/ui/SearchableSelect'
 import { describedBy } from '@/components/ui/fieldStyles'
@@ -17,7 +17,7 @@ import { useAuthStore } from '@/stores/authStore'
 import type { LookupItem } from '@/types/api'
 import { ChoiceField, ConditionTypeField, ContactListField, PhoneListField, SelectField } from './ReportFields'
 import { IdentityCardInput } from '@/components/ui/IdentityCardInput'
-import { CountedTextarea, Section } from './ReportInputs'
+import { Section } from './ReportInputs'
 import { ReportProgress } from './ReportProgress'
 import {
   describeAge,
@@ -474,18 +474,17 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
 
   const longText = (name: FieldName, label: string, maxLength: number, rows: number, hint?: string) => {
     const error = errorOf(name)
-    const counterId = `${id(name)}-counter`
     return (
       <Field id={id(name)} label={label} error={error} hint={hint} className="sm:col-span-2 lg:col-span-6">
         <Controller
           control={control}
           name={name}
           render={({ field }) => (
-            <CountedTextarea
+            // El contador de caracteres lo pone el área de texto (el límite asegura que el PDF quepa en 2 hojas).
+            <Textarea
               id={id(name)}
               rows={rows}
               maxLength={maxLength}
-              counterId={counterId}
               value={field.value as string}
               onChange={field.onChange}
               onBlur={() => {
@@ -496,7 +495,7 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
               }}
               ref={field.ref}
               invalid={Boolean(error)}
-              aria-describedby={[describedBy(id(name), error, hint), counterId].filter(Boolean).join(' ')}
+              aria-describedby={describedBy(id(name), error, hint)}
             />
           )}
         />

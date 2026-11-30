@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { Modal } from '@/components/ui/Modal'
 import { PasswordField } from '@/components/ui/PasswordFields'
 import { getErrorMessage, getFieldErrors } from '@/lib/errors'
-import { containsUsername, PASSWORD_HINT, passwordRule, USERNAME_IN_PASSWORD } from './passwordRules'
+import { containsUsername, PASSWORD_HINT, PASSWORD_MAX_LENGTH, passwordRule, USERNAME_IN_PASSWORD } from './passwordRules'
 import { usersApi } from './usersApi'
 import type { UserItem } from './usersResource'
 
@@ -72,8 +72,20 @@ export function ResetPasswordDialog({ user, onClose, onReset }: ResetPasswordDia
           Se cerrarán las sesiones abiertas del usuario y su cuenta quedará desbloqueada. La contraseña es
           temporal: deberá cambiarla al iniciar sesión.
         </p>
-        <PasswordField label="Nueva contraseña" registration={register('newPassword')} error={errors.newPassword} hint={PASSWORD_HINT} autoFocus />
-        <PasswordField label="Confirmar contraseña" registration={register('confirmPassword')} error={errors.confirmPassword} />
+        <PasswordField
+          label="Nueva contraseña"
+          registration={register('newPassword')}
+          error={errors.newPassword}
+          hint={PASSWORD_HINT}
+          autoFocus
+          maxLength={PASSWORD_MAX_LENGTH}
+        />
+        <PasswordField
+          label="Confirmar contraseña"
+          registration={register('confirmPassword')}
+          error={errors.confirmPassword}
+          maxLength={PASSWORD_MAX_LENGTH}
+        />
       </form>
     </Modal>
   )
