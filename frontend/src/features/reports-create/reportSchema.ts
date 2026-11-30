@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { OtherOption, SearchableOption } from '@/components/ui/SearchableSelect'
+import { todayISO } from '@/lib/format'
 import type {
   SocialReport,
   SocialReportContact,
@@ -141,6 +142,8 @@ export interface ReportForm {
   observations: string
   /** Tipo de condición para el reporte de admisiones ('' = sin elegir). */
   conditionType: '' | ConditionType
+  /** Trabajadora social tratante, si el usuario no tiene una vinculada ('' = sin elegir). */
+  socialWorkerId: string
 }
 
 /** Tipo de condición: pobreza, pobreza extrema o no aplica (columnas P, PE y NA del reporte de admisiones). */
@@ -154,13 +157,7 @@ export const CONDITION_TYPES: { value: ConditionType; label: string }[] = [
 
 // ---- Fechas (yyyy-mm-dd, sin zona horaria) ----
 
-const pad = (n: number) => String(n).padStart(2, '0')
-
-/** Fecha de hoy en la zona horaria del equipo. */
-export const todayISO = () => {
-  const now = new Date()
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`
-}
+export { todayISO }
 
 const parts = (iso: string) => iso.split('-').map(Number) as [number, number, number]
 
@@ -298,6 +295,7 @@ export const reportSchema = z
     referralServices: text(LIMITS.referralServices),
     observations: text(LIMITS.observations),
     conditionType: z.enum(['', 'P', 'PE', 'NA']).refine((value) => value !== '', 'Seleccione el tipo de condición.'),
+    socialWorkerId: z.string(),
   })
   .superRefine((form, ctx) => {
     if (form.admissionDate && form.admissionDate > todayISO()) {
@@ -358,6 +356,7 @@ export const emptyReportForm = (): ReportForm => ({
   referralServices: '',
   observations: '',
   conditionType: '',
+  socialWorkerId: '',
 })
 
 const yesNo = (value: boolean | null): ReportForm['hasIvss'] => (value === null ? '' : value ? 'true' : 'false')
@@ -464,6 +463,8 @@ export function toPayload(form: ReportForm): SocialReportPayload {
     referralServices: orNull(form.referralServices),
     observations: orNull(form.observations),
     conditionType: form.conditionType || null,
+    // Solo la usa la API si el usuario no tiene trabajadora vinculada.
+    socialWorkerId: orNull(form.socialWorkerId),
   }
 }
 

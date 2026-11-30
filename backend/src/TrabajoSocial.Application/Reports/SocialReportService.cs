@@ -430,8 +430,8 @@ public sealed partial class SocialReportService(
 
     private async Task ApplyAsync(SocialReport entity, SocialReportUpsertDto dto, Actor actor, bool isNew, CancellationToken ct)
     {
-        var socialWorkerId = ResolveSocialWorker(entity, actor, isNew);
         var errors = new Dictionary<string, string[]>();
+        var socialWorkerId = await ResolveSocialWorkerAsync(entity, dto.SocialWorkerId, actor, isNew, errors, ct);
 
         var medicalRecordNumber = Clean(dto.MedicalRecordNumber);
         // Nombres y apellidos con mayúscula al inicio de cada palabra; los demás textos, en la primera letra.
@@ -580,26 +580,42 @@ public sealed partial class SocialReportService(
     }
 
     /// <summary>
-    /// Trabajadora tratante: la vinculada al usuario que crea el informe (no se elige en el
-    /// formulario). Un administrador sin trabajadora vinculada puede crearlo sin ella: elige quién
-    /// firma al descargar el PDF. Al editar no cambia.
+    /// Trabajadora tratante.
+    /// <list type="bullet">
+    /// <item>Usuario con trabajadora vinculada: al crear, la suya (lo que mande el formulario se
+    /// ignora); al editar, no cambia.</item>
+    /// <item>Usuario sin trabajadora vinculada: la elige en el formulario entre las activas
+    /// (<paramref name="chosen"/>), al crear y al editar. Es obligatoria, salvo para un
+    /// administrador, que puede dejarla sin asignar y elegir quién firma al ver el informe.</item>
+    /// </list>
     /// </summary>
-    private static Guid? ResolveSocialWorker(SocialReport entity, Actor actor, bool isNew)
+    private async Task<Guid?> ResolveSocialWorkerAsync(
+        SocialReport entity, Guid? chosen, Actor actor, bool isNew, Dictionary<string, string[]> errors, CancellationToken ct)
     {
-        if (!isNew)
+        if (actor.SocialWorker is { } own)
         {
-            return entity.SocialWorkerId;
+            return isNew ? own.Id : entity.SocialWorkerId;
         }
 
-        if (actor.SocialWorker is { } worker)
+        if (chosen is not { } workerId)
         {
-            return worker.Id;
+            if (!actor.IsAdministrator)
+            {
+                errors["socialWorkerId"] = ["Elija la trabajadora social tratante."];
+            }
+
+            return null;
         }
 
-        return actor.IsAdministrator
-            ? null
-            : throw new BusinessRuleException(
-                "Su usuario no está vinculado a una trabajadora social. Pida al administrador que lo vincule.");
+        // Se acepta la que ya tenía el informe aunque luego se haya inactivado.
+        var valid = workerId == entity.SocialWorkerId
+                    || await socialWorkers.Query().AnyAsync(w => w.Id == workerId && w.StatusId == StatusIds.Active, ct);
+        if (!valid)
+        {
+            errors["socialWorkerId"] = ["La trabajadora social seleccionada no existe o está inactiva."];
+        }
+
+        return workerId;
     }
 
     /// <summary>

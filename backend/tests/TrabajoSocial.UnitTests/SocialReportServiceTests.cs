@@ -161,9 +161,11 @@ public sealed class SocialReportServiceTests
     }
 
     [Fact]
-    public async Task Social_worker_user_without_link_cannot_create_reports()
+    public async Task User_without_linked_social_worker_chooses_one_for_the_report()
     {
         await using var host = await TestHost.CreateAsync();
+        var (mlopez, _) = await CreateWorker(host, "V-1111111");
+        var (jperez, _) = await CreateWorker(host, "V-2222222");
         var userId = await Db(host, async db =>
         {
             var roleId = (await db.Roles.SingleAsync(r => r.Name == RoleNames.SocialWorker)).Id;
@@ -174,7 +176,33 @@ public sealed class SocialReportServiceTests
         });
         ActAs(host, userId, "sinvinculo");
 
-        await Assert.ThrowsAsync<BusinessRuleException>(() => Run(host, s => s.CreateAsync(Report(host))));
+        // Sin elegir, no se puede guardar; con una que no existe, tampoco.
+        var missing = await Assert.ThrowsAsync<ValidationException>(() => Run(host, s => s.CreateAsync(Report(host))));
+        Assert.Contains("socialWorkerId", missing.Errors.Keys);
+        var unknown = await Assert.ThrowsAsync<ValidationException>(() =>
+            Run(host, s => s.CreateAsync(Report(host, r => r.SocialWorkerId = Guid.NewGuid()))));
+        Assert.Contains("socialWorkerId", unknown.Errors.Keys);
+
+        var created = await Run(host, s => s.CreateAsync(Report(host, r => r.SocialWorkerId = mlopez)));
+        Assert.Equal(mlopez, created.SocialWorkerId);
+
+        // Al editar la puede cambiar; el informe sigue visible para quien lo creó.
+        var updated = await Run(host, s => s.UpdateAsync(created.Id, Report(host, r => r.SocialWorkerId = jperez)));
+        Assert.Equal(jperez, updated.SocialWorkerId);
+    }
+
+    [Fact]
+    public async Task User_with_linked_social_worker_cannot_choose_another()
+    {
+        await using var host = await TestHost.CreateAsync();
+        var (mine, mlopez) = await CreateWorker(host, "V-1111111", "mlopez");
+        var (other, _) = await CreateWorker(host, "V-2222222");
+        ActAs(host, mlopez!.Value, "mlopez");
+
+        var created = await Run(host, s => s.CreateAsync(Report(host, r => r.SocialWorkerId = other)));
+        Assert.Equal(mine, created.SocialWorkerId);
+        var updated = await Run(host, s => s.UpdateAsync(created.Id, Report(host, r => r.SocialWorkerId = other)));
+        Assert.Equal(mine, updated.SocialWorkerId);
     }
 
     [Fact]

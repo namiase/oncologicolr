@@ -234,6 +234,12 @@ public sealed class SocialReportUpsertDto
 
     /// <summary>Tipo de condición: "P" (pobreza), "PE" (pobreza extrema) o "NA" (no aplica). Obligatorio.</summary>
     public string? ConditionType { get; set; }
+
+    /// <summary>
+    /// Trabajadora social tratante, para el usuario que no tiene una vinculada (si la tiene, el informe
+    /// es de ella y este valor se ignora). Obligatoria salvo para un administrador.
+    /// </summary>
+    public Guid? SocialWorkerId { get; set; }
 }
 
 /// <summary>

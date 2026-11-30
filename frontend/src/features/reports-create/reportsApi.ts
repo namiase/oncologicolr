@@ -86,11 +86,13 @@ export interface SocialReport {
   updatedBy: string | null
 }
 
-/** Datos que se envían al crear o editar. Los "…Other" son valores nuevos para la tabla maestra. */
+/**
+ * Datos que se envían al crear o editar. Los "…Other" son valores nuevos para la tabla maestra.
+ * socialWorkerId: la trabajadora elegida, si el usuario no tiene una vinculada (si la tiene, se ignora).
+ */
 export type SocialReportPayload = Omit<
   SocialReport,
   | 'id'
-  | 'socialWorkerId'
   | 'socialWorkerName'
   | 'createdAt'
   | 'createdBy'

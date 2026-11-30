@@ -66,6 +66,8 @@ export function EditReportPage() {
     void queryClient.invalidateQueries({ queryKey: ['social-reports', 'list'] })
     void queryClient.invalidateQueries({ queryKey: ['social-reports', 'history', id] })
     void queryClient.invalidateQueries({ queryKey: ['social-reports', 'pdf', id] })
+    // Si cambió la fecha de ingreso, cambian los conteos del inicio.
+    void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     toast.success('Cambios guardados.')
     navigate(`/informes/${id}`)
   }

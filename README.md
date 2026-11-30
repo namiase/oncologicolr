@@ -257,13 +257,13 @@ El nombre en los informes (`CompanySettings.ReportInstitutionName`) es aparte de
 
 **Quién ve qué**
 
-La trabajadora tratante de un informe es la vinculada al usuario que lo crea: no se elige en el formulario.
+La trabajadora tratante de un informe es la vinculada al usuario que lo crea. Si el usuario no tiene una vinculada, la elige en el último paso del formulario (sección 8) entre las trabajadoras sociales activas.
 
 | Usuario | Puede |
 |---|---|
 | Trabajadora social | Crear informes, que firma ella. Ver, descargar y editar los que creó o en los que es la tratante. Al descargar no puede cambiar la firma. |
-| Administrador | Ver, descargar y editar todos. Al descargar el PDF elige quién firma (por defecto, la trabajadora del informe). Si no tiene trabajadora vinculada, sus informes quedan sin trabajadora y, sin elegir una, la firma sale en blanco para llenarla a mano. |
-| Usuario sin trabajadora vinculada (no administrador) | No puede crear informes: debe vincularse en *Usuarios*. |
+| Administrador | Ver, descargar y editar todos. Al ver el informe elige quién firma el PDF (por defecto, la trabajadora del informe). Si no tiene trabajadora vinculada, puede elegirla en el formulario o dejarla *Sin asignar*; sin elegir una, la firma sale en blanco para llenarla a mano. |
+| Usuario sin trabajadora vinculada (no administrador) | Crear informes eligiendo la trabajadora tratante (obligatoria; la API responde con error en `socialWorkerId` si falta o está inactiva). Ver y editar los que creó, y cambiar la trabajadora al editar. |
 
 - Para cualquier otro usuario, el informe "no existe": la API responde 404, no 403.
 - Una trabajadora social con informes no se puede eliminar, porque los informes deben seguir mostrando quién los firmó. Puede inactivarse.

@@ -57,6 +57,8 @@ export const REPORT_STEPS: ReportStep[] = [
       'observations',
       // De último: se sabe al terminar la entrevista.
       'conditionType',
+      // Solo si el usuario no tiene trabajadora vinculada.
+      'socialWorkerId',
     ],
   },
 ]
@@ -71,6 +73,7 @@ const FIELD_LABELS: Partial<Record<keyof ReportForm, string>> = {
   birthDate: 'Fecha de nacimiento',
   genderId: 'Sexo',
   conditionType: 'Tipo de condición',
+  socialWorkerId: 'Trabajador(a) social tratante',
   religionOther: 'Religión',
   maritalStatusOther: 'Estado civil',
   educationLevelOther: 'Grado de instrucción',

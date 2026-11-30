@@ -13,8 +13,10 @@ interface ReportSummaryProps {
   phoneLabel: (row: PhoneRow) => string
   /** "Pérez, Rosa (Madre)"; '' si el familiar está vacío. */
   contactLabel: (contact: ContactRow) => string
-  /** Quién firma; null si se elige al descargar el PDF. */
+  /** Quién firma; null si todavía no se eligió (o se elige al ver el informe). */
   signer: string | null
+  /** El usuario no tiene trabajadora vinculada y debe elegir una para guardar. */
+  signerRequired?: boolean
   className?: string
 }
 
@@ -31,7 +33,16 @@ const joined = (...parts: (string | null | undefined)[]) => parts.filter(Boolean
  * "Lo que lleva el informe": lo ya llenado en cada paso, con Editar para volver a ese paso, y lo
  * que falta para poder guardar. Se actualiza mientras se escribe.
  */
-export function ReportSummary({ control, states, onEdit, phoneLabel, contactLabel, signer, className }: ReportSummaryProps) {
+export function ReportSummary({
+  control,
+  states,
+  onEdit,
+  phoneLabel,
+  contactLabel,
+  signer,
+  signerRequired = false,
+  className,
+}: ReportSummaryProps) {
   const v = useWatch({ control }) as ReportForm
 
   const filledAreas = [v.socioeconomicArea, v.physicalEnvironmentArea, v.psychosocialArea, v.medicalSocialArea].filter(
@@ -69,7 +80,7 @@ export function ReportSummary({ control, states, onEdit, phoneLabel, contactLabe
       rows: [
         ['Áreas', `${filledAreas} de 4 con texto`],
         ['Condición', CONDITION_TYPES.find((option) => option.value === v.conditionType)?.label],
-        ['Firma', signer ?? 'Se elige al descargar el PDF'],
+        ['Firma', signer ?? (signerRequired ? null : 'Se elige al ver el informe')],
       ],
     },
   ]
@@ -82,6 +93,7 @@ export function ReportSummary({ control, states, onEdit, phoneLabel, contactLabe
     !v.birthDate && 'Fecha de nacimiento',
     !v.genderId && 'Sexo',
     !v.conditionType && 'Tipo de condición',
+    signerRequired && !v.socialWorkerId && 'Trabajadora social',
   ].filter(Boolean) as string[]
   const stepsWithErrors = REPORT_STEPS.filter((_, index) => states[index] === 'error').map((step) => step.title)
   const reviewed = states.filter((state) => state === 'done').length

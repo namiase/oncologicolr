@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Controller, get, useForm, useWatch, type Control, type Path, type Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useBlocker } from 'react-router'
@@ -118,9 +118,24 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
   const storageKey = mode === 'create' ? draftKey(userId) : null
   const [restoredDraft, setRestoredDraft] = useState(() => readDraft(storageKey))
   const isAdministrator = context.canChooseSocialWorker
-  const cannotSign = mode === 'create' && !isAdministrator && !context.socialWorker
+  // Sin trabajadora vinculada, el usuario elige en el formulario la que atiende el caso y firma
+  // (obligatoria salvo para un administrador, que puede elegir la firma al ver el informe).
+  const choosesWorker = !context.socialWorker
+  const workerRequired = choosesWorker && !isAdministrator
+  const schema = useMemo(
+    () =>
+      workerRequired
+        ? reportSchema.superRefine((form, ctx) => {
+            if (!form.socialWorkerId) {
+              ctx.addIssue({ code: 'custom', path: ['socialWorkerId'], message: 'Elija la trabajadora social tratante.' })
+            }
+          })
+        : reportSchema,
+    [workerRequired],
+  )
 
   const countries = useLookup('/catalogs/countries/lookup')
+  const socialWorkers = useLookup(choosesWorker ? '/social-workers/lookup' : undefined)
   const venezuelaId = countries.data?.find((c) => c.code === 'VE')?.id
 
   const defaults = (): ReportFormValues => {
@@ -144,7 +159,7 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
     getFieldState,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<ReportFormValues>({
-    resolver: zodResolver(reportSchema) as unknown as Resolver<ReportFormValues>,
+    resolver: zodResolver(schema) as unknown as Resolver<ReportFormValues>,
     defaultValues: restoredDraft ?? defaults(),
   })
 
@@ -328,8 +343,17 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
     const kinship = contact.kinshipId === OTHER ? contact.kinshipOther : kinshipOptions.find((o) => o.value === contact.kinshipId)?.label
     return [contact.fullName?.trim(), kinship ? `(${kinship})` : ''].filter(Boolean).join(' ')
   }
+  const chosenWorkerId = useWatch({ control, name: 'socialWorkerId' })
+  const activeWorkers = toOptions(socialWorkers.data)
+  // La del informe sigue en la lista aunque ya esté inactiva (la búsqueda solo trae las activas).
+  const socialWorkerOptions =
+    initial?.socialWorkerId && initial.socialWorkerName && !activeWorkers.some((o) => o.value === initial.socialWorkerId)
+      ? [{ value: initial.socialWorkerId, label: initial.socialWorkerName }, ...activeWorkers]
+      : activeWorkers
   const keepsReportWorker = Boolean(initial) && context.socialWorker?.id !== initial?.socialWorkerId
-  const signer = (keepsReportWorker ? initial?.socialWorkerName : context.socialWorker?.fullName) ?? null
+  const signer = choosesWorker
+    ? (socialWorkerOptions.find((o) => o.value === chosenWorkerId)?.label ?? null)
+    : ((keepsReportWorker ? initial?.socialWorkerName : context.socialWorker?.fullName) ?? null)
   const progress = stepStates(
     step,
     furthest,
@@ -492,12 +516,6 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
           </button>
         </Notice>
       )}
-      {cannotSign && (
-        <Notice icon={<TriangleAlert className="size-4" />} tone="warning">
-          Su usuario no está vinculado a una trabajadora social, así que no puede firmar informes. Pida al administrador que lo
-          vincule en Configuración → Usuarios.
-        </Notice>
-      )}
       {rootError && (
         <Notice icon={<TriangleAlert className="size-4" />} tone="danger">
           {rootError}
@@ -650,7 +668,18 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
               </Section>
 
               <Section number={8} title="Trabajador(a) social tratante" description={signerDescription(context, initial)}>
-                <SignerSummary context={context} initial={initial} />
+                {choosesWorker ? (
+                  // Sin trabajadora vinculada: se elige entre las registradas.
+                  select('socialWorkerId', 'Trabajadora social que atiende el caso', socialWorkerOptions, {
+                    required: workerRequired,
+                    searchable: true,
+                    loading: socialWorkers.isPending,
+                    placeholder: isAdministrator ? 'Sin asignar' : 'Seleccione…',
+                    className: 'sm:col-span-2 lg:col-span-4',
+                  })
+                ) : (
+                  <SignerSummary context={context} initial={initial} />
+                )}
               </Section>
             </>
           )}
@@ -664,6 +693,7 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
             phoneLabel={phoneLabel}
             contactLabel={contactLabel}
             signer={signer}
+            signerRequired={workerRequired}
           />
         </aside>
       </div>
@@ -693,7 +723,6 @@ export function ReportForm({ mode, context, initial, onSaved }: ReportFormProps)
             type="submit"
             size="lg"
             loading={isSubmitting}
-            disabled={cannotSign}
             icon={<Save className="size-4" />}
             className="w-full sm:w-auto"
           >
@@ -748,15 +777,17 @@ function AgeField({ control }: { control: Control<ReportFormValues> }) {
   )
 }
 
-/**
- * Una sola indicación por caso: si no hay trabajadora que mostrar, el texto de SignerSummary ya
- * explica que se elige al descargar, y la descripción de la sección no lo repite.
- */
+/** Una sola indicación por caso, según el usuario tenga o no trabajadora vinculada. */
 function signerDescription(context: SocialReportContext, initial?: SocialReport) {
+  if (!context.socialWorker) {
+    return context.canChooseSocialWorker
+      ? 'Su usuario no tiene trabajadora social vinculada: elija quién firma. Si la deja sin asignar, se elige al ver el informe.'
+      : 'Su usuario no tiene trabajadora social vinculada: elija quién atiende el caso y firma el informe.'
+  }
   if (!context.canChooseSocialWorker) return 'Firma el informe impreso: es la vinculada a su usuario.'
-  const keepsReportWorker = initial && context.socialWorker?.id !== initial.socialWorkerId
-  const shown = keepsReportWorker ? initial.socialWorkerName : context.socialWorker?.fullName
-  return shown ? 'Al descargar el PDF puede elegir otra trabajadora social para la firma.' : undefined
+  const keepsReportWorker = initial && context.socialWorker.id !== initial.socialWorkerId
+  const shown = keepsReportWorker ? initial.socialWorkerName : context.socialWorker.fullName
+  return shown ? 'Al ver el informe puede elegir otra trabajadora social para la firma.' : undefined
 }
 
 function SignerSummary({ context, initial }: { context: SocialReportContext; initial?: SocialReport }) {
@@ -768,18 +799,11 @@ function SignerSummary({ context, initial }: { context: SocialReportContext; ini
     return initial.socialWorkerName ? (
       <p className={`text-sm font-semibold text-slate-900 ${full}`}>{initial.socialWorkerName}</p>
     ) : (
-      <p className={`text-sm text-slate-500 ${full}`}>Sin trabajadora asignada: se elige al descargar el PDF.</p>
+      <p className={`text-sm text-slate-500 ${full}`}>Sin trabajadora asignada: se elige al ver el informe.</p>
     )
   }
-  if (!worker) {
-    return (
-      <p className={`text-sm text-slate-500 ${full}`}>
-        {context.canChooseSocialWorker
-          ? 'Su usuario no tiene trabajadora social vinculada: al descargar el PDF elegirá quién firma.'
-          : 'Sin trabajadora social vinculada.'}
-      </p>
-    )
-  }
+  // Sin trabajadora vinculada no se llega aquí: el formulario muestra la lista para elegirla.
+  if (!worker) return null
   return (
     <dl className={`grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-4 ${full}`}>
       <Detail label="Nombre" value={worker.fullName} />
