@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import type { AdmissionCounts, AdmissionReportWeek } from './admissionsApi'
 
@@ -100,20 +101,30 @@ function CountsRow({ label, counts, kind, title }: { label: string; counts: Admi
 }
 
 /**
- * Una semana de la hoja de admisiones, con el encabezado de la hoja en papel: una fila por día
- * (lunes a jueves, y otros días si hubo ingresos) y el total de la semana.
+ * Anchos fijos de las columnas: todas las tablas (cada semana y el total general) quedan alineadas
+ * una debajo de la otra, aunque cada una esté en su propia tarjeta.
  */
-export function WeekTable({ month, week, caption }: { month: string; week: AdmissionReportWeek; caption: string }) {
+const LABEL_WIDTH = '8.5rem'
+const columnWidth = (index: number) => (COLUMNS[index]!.total ? '4.75rem' : BOTH_ROWS.has(index) ? '3rem' : '2.5rem')
+
+/** Tabla con el encabezado de la hoja en papel; las filas las pone quien la usa. */
+function AdmissionsTable({ month, caption, children }: { month: string; caption: string; children: ReactNode }) {
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full border-collapse text-sm">
+      <table className="w-full min-w-[65rem] table-fixed border-collapse text-sm">
         <caption className="sr-only">{caption}</caption>
+        <colgroup>
+          <col style={{ width: LABEL_WIDTH }} />
+          {COLUMNS.map((_, index) => (
+            <col key={index} style={{ width: columnWidth(index) }} />
+          ))}
+        </colgroup>
         <thead className="bg-slate-50 text-xs text-slate-600">
           <tr className="border-b border-slate-200">
-            {/* Como la hoja: el mes sobre "Fecha". */}
+            {/* Como la hoja: el mes sobre "Fecha" (en un reporte de dos meses ocupa dos líneas). */}
             <th
               scope="col"
-              className="sticky left-0 z-1 border-r border-slate-200 bg-slate-50 px-3 py-2 text-left font-semibold whitespace-nowrap"
+              className="sticky left-0 z-1 border-r border-slate-200 bg-slate-50 px-3 py-2 text-left leading-tight font-semibold"
             >
               {month}
             </th>
@@ -170,13 +181,32 @@ export function WeekTable({ month, week, caption }: { month: string; week: Admis
             )}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 bg-surface">
-          {week.days.map((day) => (
-            <CountsRow key={day.date} label={day.label} counts={day.counts} kind="day" title={day.date} />
-          ))}
-          <CountsRow label="TOTAL" counts={week.total} kind="week" title="Total de la semana" />
-        </tbody>
+        <tbody className="divide-y divide-slate-100 bg-surface">{children}</tbody>
       </table>
     </div>
+  )
+}
+
+/**
+ * Una semana de la hoja de admisiones: una fila por día (lunes a jueves, y otros días si hubo
+ * ingresos) y el total de la semana.
+ */
+export function WeekTable({ month, week, caption }: { month: string; week: AdmissionReportWeek; caption: string }) {
+  return (
+    <AdmissionsTable month={month} caption={caption}>
+      {week.days.map((day) => (
+        <CountsRow key={day.date} label={day.label} counts={day.counts} kind="day" title={day.date} />
+      ))}
+      <CountsRow label="TOTAL" counts={week.total} kind="week" title="Total de la semana" />
+    </AdmissionsTable>
+  )
+}
+
+/** El total general del período con todas las columnas, igual que la última fila del PDF y del Excel. */
+export function GrandTotalTable({ month, total }: { month: string; total: AdmissionCounts }) {
+  return (
+    <AdmissionsTable month={month} caption="Total general del período">
+      <CountsRow label="TOTAL GENERAL" counts={total} kind="grand" title="Total general del período" />
+    </AdmissionsTable>
   )
 }

@@ -13,7 +13,7 @@ import { cn } from '@/lib/cn'
 import { getErrorMessage } from '@/lib/errors'
 import { useReportContext } from '@/features/reports-create/reportsApi'
 import { MenuCodes } from '@/types/api'
-import { ADULT_AGES, OLDER_AGES, WeekTable } from './AdmissionsTable'
+import { ADULT_AGES, GrandTotalTable, OLDER_AGES, WeekTable } from './AdmissionsTable'
 import {
   downloadAdmissionReport,
   useAdmissionReport,
@@ -76,13 +76,6 @@ const formatDate = (value: string) => {
 }
 
 const dayOf = (value: string) => parts(value)[2]
-
-/** Condición del mes de todos (mujeres + hombres). */
-const sumConditions = (a: AdmissionGroupCounts, b: AdmissionGroupCounts) => ({
-  poverty: a.poverty + b.poverty,
-  extremePoverty: a.extremePoverty + b.extremePoverty,
-  notApplicable: a.notApplicable + b.notApplicable,
-})
 
 /**
  * Relación por vulnerabilidad: admisiones por género y edad (la hoja mensual de Trabajo Social), armada con las
@@ -283,7 +276,6 @@ function WeeksList({ report }: { report: AdmissionReport }) {
       else next.add(index)
       return next
     })
-  const conditions = sumConditions(report.total.womenConditions, report.total.menConditions)
 
   if (all === 0) {
     return <Card className="p-6 text-sm text-slate-500">No hay días con ingresos en estas fechas.</Card>
@@ -363,23 +355,10 @@ function WeeksList({ report }: { report: AdmissionReport }) {
         )
       })}
 
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 rounded-2xl bg-slate-200/70 px-4 py-3 text-sm text-slate-700 dark:bg-slate-800">
-        <span className="mr-auto font-extrabold text-slate-900">TOTAL GENERAL</span>
-        {(
-          [
-            ['Mujeres', report.total.women],
-            ['Hombres', report.total.men],
-            ['P', conditions.poverty],
-            ['PE', conditions.extremePoverty],
-            ['NA', conditions.notApplicable],
-            ['Admisiones', report.total.admissions],
-          ] as const
-        ).map(([label, value]) => (
-          <span key={label}>
-            {label} <b className="font-extrabold text-slate-900 tabular-nums">{value}</b>
-          </span>
-        ))}
-      </div>
+      {/* Las mismas columnas que la fila TOTAL GENERAL del PDF y del Excel. */}
+      <Card className="overflow-hidden">
+        <GrandTotalTable month={report.month} total={report.total} />
+      </Card>
 
       <div className="space-y-1 px-1 text-xs text-slate-500">
         <p>
@@ -426,7 +405,7 @@ function ReportPanel({ from, to, rangeError, workerId, report, downloading, onRa
   const incomplete = report?.incomplete ?? []
 
   return (
-    <Card className="order-first overflow-hidden xl:sticky xl:top-20 xl:order-none">
+    <Card className="order-first overflow-hidden xl:sticky xl:top-20 xl:order-0">
       <div className="space-y-3 border-b border-slate-100 p-4">
         <div className="flex items-center justify-between gap-2">
           <Button variant="secondary" size="icon" aria-label="Mes anterior" onClick={() => step(-1)}>
@@ -560,7 +539,8 @@ function GenderConditions({
   return (
     <div
       className={cn(
-        'rounded-xl border-t-[3px] bg-slate-50 px-3 py-2.5 dark:bg-slate-800/60',
+        // En oscuro slate-100 es un gris un paso más claro que el panel (slate-800 sería casi blanco).
+        'rounded-xl border-t-[3px] bg-slate-50 px-3 py-2.5 dark:bg-slate-100',
         tone === 'women' ? 'border-brand-600' : 'border-slate-400',
       )}
     >
