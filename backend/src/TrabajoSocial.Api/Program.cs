@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -18,6 +19,15 @@ using TrabajoSocial.Infrastructure.Persistence.Seed;
 using TrabajoSocial.Infrastructure.Security;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// En la máquina del instituto corre como servicio de Windows (arranca solo); fuera de un servicio no hace nada.
+builder.Host.UseWindowsService(options => options.ServiceName = "TrabajoSocial");
+
+// Detrás del túnel de Cloudflare (cloudflared, en la misma máquina): la IP real del usuario y el HTTPS
+// llegan en X-Forwarded-For / X-Forwarded-Proto. Solo se aceptan de la propia máquina (127.0.0.1 / ::1),
+// así nadie puede falsificarlos desde la red.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto);
 
 // ---- Capas ----
 builder.Services.AddApplication();
@@ -114,6 +124,7 @@ builder.Services.AddCors(options => options.AddDefaultPolicy(policy =>
 
 var app = builder.Build();
 
+app.UseForwardedHeaders();
 app.UseSecurityHeaders(app.Environment.IsDevelopment());
 app.UseExceptionHandler();
 app.UseStatusCodePages();
@@ -129,7 +140,8 @@ else
     app.UseHttpsRedirection();
 }
 
-// Archivos subidos (logo). Las cabeceras de seguridad (nosniff, CSP) las agrega UseSecurityHeaders.
+// Archivos de wwwroot: las pantallas (el build del frontend, en producción) y los subidos (logo, membrete).
+// Las cabeceras de seguridad y de caché las agrega UseSecurityHeaders.
 app.UseStaticFiles();
 
 app.UseCors();
@@ -140,9 +152,15 @@ app.UseRequirePasswordChange();
 
 app.MapControllers();
 
-if (app.Environment.IsDevelopment())
+// Pantallas del sistema (producción): cualquier ruta que no sea un archivo devuelve index.html y el
+// router del frontend muestra la pantalla. Una ruta /api desconocida sigue siendo 404.
+app.MapFallback("/api/{**path}", () => Results.NotFound()).AllowAnonymous();
+app.MapFallbackToFile("index.html").AllowAnonymous();
+
+// Crea o actualiza la base de datos (las migraciones son solo aditivas) y carga los datos iniciales.
+// Corre en todos los ambientes: en la máquina del instituto, al instalar una versión nueva.
+await using (var scope = app.Services.CreateAsyncScope())
 {
-    await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
     await db.Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<DbSeeder>().SeedAsync();

@@ -11,6 +11,9 @@ node_modules/
 dist/
 *.local
 
+# Paquetes de instalación que arma deploy/publicar.ps1
+deploy/salida/
+
 # Archivos subidos en tiempo de ejecución (logo, etc.)
 backend/src/TrabajoSocial.Api/wwwroot/uploads/*
 !backend/src/TrabajoSocial.Api/wwwroot/uploads/.gitkeep

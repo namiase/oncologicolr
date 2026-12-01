@@ -1,0 +1,125 @@
+# Publica Trabajo Social en MonsterASP cada vez que se sube un cambio a la rama main.
+# También se puede lanzar a mano: pestaña Actions → "Publicar en MonsterASP" → Run workflow.
+#
+# Primero corre las pruebas del backend y el build y lint del frontend: si algo falla, no se publica nada.
+# Luego sube el sistema con Web Deploy. Nunca borra archivos en el servidor (DoNotDeleteRule): el logo,
+# el membrete y lo que suban los usuarios quedan intactos. La base de datos se actualiza sola al arrancar
+# (las migraciones solo agregan).
+#
+# Secretos del repositorio (Settings → Secrets and variables → Actions → New repository secret):
+#   MONSTERASP_SITIO  nombre del sitio, p. ej. site112962 (MonsterASP → sitio → Deploy → Visual Studio access)
+#   MONSTERASP_CLAVE  contraseña de Web Deploy de ese mismo recuadro. Si tiene una coma, cámbiela en el
+#                     panel: Web Deploy separa sus opciones con comas.
+# Sin los secretos, el flujo arma y prueba todo pero no publica.
+
+name: Publicar en MonsterASP
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Una publicación a la vez; si llegan dos cambios seguidos, el segundo espera al primero.
+concurrency:
+  group: publicar-monsterasp
+  cancel-in-progress: false
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Pruebas del backend
+        run: dotnet test backend/TrabajoSocial.slnx -c Release
+
+      - name: Dependencias del frontend
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build del frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Lint del frontend
+        working-directory: frontend
+        run: npm run lint
+
+      # Portable (sirve con el grupo de aplicaciones de 32 bits de MonsterASP) y con el recolector de memoria
+      # de estación de trabajo, que gasta menos RAM. Igual que deploy/publicar-monsterasp.ps1.
+      - name: Armar el sistema
+        run: |
+          dotnet publish backend/src/TrabajoSocial.Api/TrabajoSocial.Api.csproj -c Release -o publicar `
+            -p:DebugType=None -p:ServerGarbageCollection=false
+          if ($LASTEXITCODE -ne 0) { throw 'Falló dotnet publish.' }
+          New-Item -ItemType Directory -Force publicar/wwwroot | Out-Null
+          Copy-Item -Recurse -Force frontend/dist/* publicar/wwwroot/
+          if (-not (Select-String -Path publicar/web.config -Pattern 'hostingModel="inprocess"' -Quiet)) {
+            throw 'web.config no usa hostingModel="inprocess".'
+          }
+          foreach ($f in 'appsettings.Development.json', 'appsettings.Production.json') {
+            if (Test-Path "publicar/$f") { throw "El paquete no debe llevar $f." }
+          }
+          if (Test-Path publicar/wwwroot/uploads) { throw 'El paquete no debe llevar wwwroot/uploads.' }
+
+      - name: Publicar en MonsterASP (Web Deploy)
+        env:
+          SITIO: ${{ secrets.MONSTERASP_SITIO }}
+          CLAVE: ${{ secrets.MONSTERASP_CLAVE }}
+        run: |
+          if (-not $env:SITIO -or -not $env:CLAVE) {
+            Write-Host '::warning::Faltan los secretos MONSTERASP_SITIO y MONSTERASP_CLAVE: se armó y probó todo, pero no se publicó.'
+            exit 0
+          }
+          function Find-MsDeploy {
+            @("$env:ProgramFiles\IIS\Microsoft Web Deploy V3\msdeploy.exe",
+              "${env:ProgramFiles(x86)}\IIS\Microsoft Web Deploy V3\msdeploy.exe") |
+              Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          $msdeploy = Find-MsDeploy
+          if (-not $msdeploy) {
+            choco install webdeploy -y --no-progress
+            $msdeploy = Find-MsDeploy
+          }
+          if (-not $msdeploy) { throw 'No se encontró msdeploy.exe (Web Deploy).' }
+
+          $servidor = "https://$($env:SITIO).siteasp.net:8172/msdeploy.axd?site=$($env:SITIO)"
+          $origen = "-source:contentPath=$((Resolve-Path publicar).Path)"
+          $destino = "-dest:contentPath=$($env:SITIO),computerName=$servidor,userName=$($env:SITIO),password=$($env:CLAVE),authType=Basic"
+          # AppOffline: detiene el sistema mientras se copian los archivos (si no, IIS los tiene bloqueados).
+          # DoNotDeleteRule: no borra nada del servidor que no venga en el paquete.
+          & $msdeploy -verb:sync $origen $destino -enableRule:AppOffline -enableRule:DoNotDeleteRule `
+            -allowUntrusted -retryAttempts:3 -retryInterval:5000
+          if ($LASTEXITCODE -ne 0) { throw "Web Deploy falló (código $LASTEXITCODE)." }
+
+      # Arranca el sistema (la primera petición tarda unos segundos) y comprueba que llega a la base de datos.
+      - name: Comprobar que el sitio responde
+        env:
+          SITIO: ${{ secrets.MONSTERASP_SITIO }}
+          URL_SITIO: http://trabajosocial.runasp.net
+        run: |
+          if (-not $env:SITIO) { exit 0 }
+          for ($i = 1; $i -le 10; $i++) {
+            try {
+              $r = Invoke-WebRequest "$env:URL_SITIO/api/settings/branding" -UseBasicParsing -TimeoutSec 30
+              if ($r.StatusCode -eq 200) { Write-Host "El sitio responde: $env:URL_SITIO"; exit 0 }
+            } catch { Start-Sleep -Seconds 10 }
+          }
+          throw "El sitio no responde después de publicar: revise MonsterASP → sitio → Logs."

@@ -132,12 +132,22 @@ frontend/src/
 - El build del frontend incluye una CSP que solo permite scripts propios.
 - Permisos por perfil y menú (`RoleMenu`), validados en el API con `[HasPermission(...)]`.
 
-**Checklist de producción**
+**Instalación en el instituto:** guía paso a paso en [deploy/INSTALACION.md](deploy/INSTALACION.md). `deploy/publicar.ps1` arma el paquete e `instalar.ps1` lo instala o actualiza. El resultado:
 
-1. **HTTPS obligatorio**, con certificado válido. Sin él, la contraseña viaja sin cifrar. El API ya redirige a HTTPS y envía HSTS.
-2. Configurar en el servidor que sirve el frontend las mismas cabeceras que `preview.headers` en `vite.config.ts` (CSP con `frame-ancestors 'none'`). `npm run preview` permite probarlas.
-3. Si hay un proxy inverso delante del API, configurar `ForwardedHeaders` para que el límite de logins vea la IP real de cada cliente.
-4. Secretos (`Jwt:Key`, cadena de conexión) en variables de entorno o en un gestor de secretos, nunca en `appsettings.json`.
+- un servicio de Windows que sirve el API y las pantallas, solo en `localhost`;
+- SQL Server Express;
+- una dirección pública con Cloudflare Tunnel;
+- un respaldo diario cifrado, en la máquina y en Backblaze B2.
+
+**Publicación en MonsterASP (hosting .NET con SQL Server):** guía en [deploy/MONSTERASP.md](deploy/MONSTERASP.md). `deploy/publicar-monsterasp.ps1` arma `sistema.zip` (portable, para IIS de 32 o 64 bits) y, con `-CopiarBase`, una copia `.bak` de la base local. La cadena de conexión y `Jwt__Key` van como variables de entorno en el panel, nunca en el paquete. Cada push a `main` se publica solo con el flujo de GitHub Actions [publicar-monsterasp.yml](.github/workflows/publicar-monsterasp.yml) (pruebas, build, Web Deploy sin borrar archivos del servidor); necesita los secretos `MONSTERASP_SITIO` y `MONSTERASP_CLAVE`.
+
+**Checklist de producción** (lo que ya resuelve esa instalación)
+
+1. **HTTPS obligatorio**, con certificado válido. Sin él, la contraseña viaja sin cifrar. Lo da Cloudflare Tunnel. El API envía HSTS cuando la petición llega por HTTPS.
+2. **Cabeceras de seguridad de las pantallas:** en producción las sirve el propio API (`SecurityHeaders.AppCsp`). Son las mismas que `vite.config.ts`, más `frame-ancestors 'none'`; si cambia una, hay que cambiar la otra.
+3. **IP real de cada cliente, para el límite de logins:** `UseForwardedHeaders` acepta `X-Forwarded-For` y `X-Forwarded-Proto` solo desde la propia máquina (cloudflared).
+4. **Secretos** (`Jwt:Key`, cadena de conexión): van en `appsettings.Production.json`. Lo crea `instalar.ps1` y solo lo leen los administradores y la cuenta del servicio; nunca va en `appsettings.json`.
+5. **Migraciones y datos iniciales:** el API los aplica al arrancar, en todos los ambientes. Las migraciones son solo aditivas.
 
 ### Usuarios
 

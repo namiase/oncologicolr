@@ -23,6 +23,7 @@ if (process.platform === 'win32' && /^[a-z]:/.test(process.cwd())) {
 /**
  * Content Security Policy: solo se ejecutan scripts propios (bloquea scripts inyectados / XSS).
  * 'unsafe-inline' en estilos lo requieren las notificaciones (sonner); no permite ejecutar código.
+ * Copia en el API (SecurityHeaders.AppCsp), que sirve el build en producción: si cambia, cambiar ambas.
  */
 const csp = [
   "default-src 'self'",
@@ -31,6 +32,8 @@ const csp = [
   "font-src 'self' https://fonts.gstatic.com",
   "img-src 'self' data: blob:",
   "connect-src 'self'",
+  // El PDF de "Ver informe" se muestra en un iframe desde un blob.
+  "frame-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
