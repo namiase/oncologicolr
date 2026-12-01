@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useLocation, useNavigate, type Location } from 'react-router'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { Clock, Eye, EyeOff, LogIn, ShieldCheck } from 'lucide-react'
+import { Clock, LogIn, ShieldCheck } from 'lucide-react'
 import { z } from 'zod'
 import { Button } from '@/components/ui/Button'
 import { Field } from '@/components/ui/Field'
 import { describedBy } from '@/components/ui/fieldStyles'
 import { Input } from '@/components/ui/Input'
+import { PasswordInput } from '@/components/ui/PasswordInput'
 import { CompanyLogo } from '@/components/layout/CompanyLogo'
 import { ThemeToggle } from '@/components/layout/ThemeToggle'
 import { useBranding } from '@/features/branding/brandingApi'
@@ -27,7 +28,6 @@ type LoginForm = z.infer<typeof schema>
 const CURRENT_YEAR = new Date().getFullYear()
 
 export function LoginPage() {
-  const [showPassword, setShowPassword] = useState(false)
   const [serverError, setServerError] = useState<string | null>(null)
   const logoutMessage = useAuthStore((s) => s.logoutMessage)
   const dismissLogoutMessage = useAuthStore((s) => s.dismissLogoutMessage)
@@ -110,25 +110,13 @@ export function LoginPage() {
             </Field>
 
             <Field id="password" label="Contraseña" error={errors.password?.message}>
-              <div className="relative">
-                <Input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  invalid={Boolean(errors.password)}
-                  aria-describedby={describedBy('password', errors.password?.message)}
-                  className="pr-10"
-                  {...register('password')}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-500 hover:text-slate-700"
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                >
-                  {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
-                </button>
-              </div>
+              <PasswordInput
+                id="password"
+                autoComplete="current-password"
+                invalid={Boolean(errors.password)}
+                aria-describedby={describedBy('password', errors.password?.message)}
+                {...register('password')}
+              />
             </Field>
 
             <Button type="submit" size="lg" className="w-full" loading={isSubmitting} icon={<LogIn className="size-4" />}>

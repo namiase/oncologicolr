@@ -1,4 +1,4 @@
-import { useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type Ref } from 'react'
+import { useCallback, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react'
 import { cn } from '@/lib/cn'
 import { CharCounter } from './CharCounter'
 import { controlClass } from './fieldStyles'
@@ -49,13 +49,18 @@ interface InputProps extends ComponentProps<'input'> {
   containerClassName?: string
   /** Se ve como se escribe, sin pasar a mayúsculas (p. ej. usuario o correo). */
   keepCase?: boolean
+  /**
+   * Botón dentro de la caja, a la derecha (p. ej. el ojo de la contraseña). Se posiciona solo
+   * contra la caja, no contra el contador de abajo; la caja debe dejarle espacio (pr-11).
+   */
+  trailing?: ReactNode
 }
 
 /**
  * Caja de texto. Con maxLength (y si se puede escribir en ella) muestra debajo cuántos
  * caracteres lleva y el máximo que admite el campo, igual que las áreas de texto.
  */
-export function Input({ invalid, className, containerClassName, keepCase, ref, ...props }: InputProps) {
+export function Input({ invalid, className, containerClassName, keepCase, trailing, ref, ...props }: InputProps) {
   const max = props.maxLength ?? 0
   const counted = max > 0 && TEXT_TYPES.has(props.type ?? 'text') && !props.readOnly && !props.disabled
   const { elementRef, read, length } = useTextLength<HTMLInputElement>(counted, props.value, ref)
@@ -63,25 +68,40 @@ export function Input({ invalid, className, containerClassName, keepCase, ref, .
   const uppercase = showsUppercase(props.type, props.autoComplete, keepCase)
   const classes = cn(controlClass(invalid), 'h-11 lg:h-10', uppercase && UPPERCASE_CLASS, className)
 
-  if (!counted) return <input aria-invalid={invalid || undefined} className={classes} {...props} ref={elementRef} />
+  const input = counted ? (
+    <input
+      aria-invalid={invalid || undefined}
+      className={classes}
+      {...props}
+      ref={elementRef}
+      aria-describedby={joinIds(props['aria-describedby'], maxId)}
+      onChange={(event) => {
+        props.onChange?.(event)
+        read()
+      }}
+      onBlur={(event) => {
+        props.onBlur?.(event)
+        read() // al salir puede cambiar el texto (mayúscula inicial)
+      }}
+    />
+  ) : (
+    <input aria-invalid={invalid || undefined} className={classes} {...props} ref={elementRef} />
+  )
+
+  const box = trailing ? (
+    <div className="relative">
+      {input}
+      {trailing}
+    </div>
+  ) : (
+    input
+  )
+
+  if (!counted) return box
 
   return (
     <div className={cn('w-full', containerClassName)}>
-      <input
-        aria-invalid={invalid || undefined}
-        className={classes}
-        {...props}
-        ref={elementRef}
-        aria-describedby={joinIds(props['aria-describedby'], maxId)}
-        onChange={(event) => {
-          props.onChange?.(event)
-          read()
-        }}
-        onBlur={(event) => {
-          props.onBlur?.(event)
-          read() // al salir puede cambiar el texto (mayúscula inicial)
-        }}
-      />
+      {box}
       <CharCounter id={maxId} length={length} max={max} />
     </div>
   )

@@ -2,7 +2,7 @@ import { useId } from 'react'
 import type { FieldError, UseFormRegisterReturn } from 'react-hook-form'
 import { Field } from './Field'
 import { describedBy } from './fieldStyles'
-import { Input } from './Input'
+import { PasswordInput } from './PasswordInput'
 
 interface PasswordFieldProps {
   label: string
@@ -15,14 +15,13 @@ interface PasswordFieldProps {
   maxLength?: number
 }
 
-/** Campo de contraseña con etiqueta, ayuda y error accesibles. */
+/** Campo de contraseña con etiqueta, ayuda, error accesibles y el ojo para verla. */
 export function PasswordField({ label, registration, error, hint, autoComplete = 'new-password', autoFocus, maxLength }: PasswordFieldProps) {
   const id = useId()
   return (
     <Field id={id} label={label} required error={error?.message} hint={hint}>
-      <Input
+      <PasswordInput
         id={id}
-        type="password"
         autoComplete={autoComplete}
         autoFocus={autoFocus}
         maxLength={maxLength}

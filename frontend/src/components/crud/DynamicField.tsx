@@ -3,6 +3,7 @@ import { Field } from '@/components/ui/Field'
 import { describedBy } from '@/components/ui/fieldStyles'
 import { IdentityCardInput } from '@/components/ui/IdentityCardInput'
 import { Input, Textarea } from '@/components/ui/Input'
+import { PasswordInput } from '@/components/ui/PasswordInput'
 import { SearchableSelect, type SearchableOption } from '@/components/ui/SearchableSelect'
 import { applyTextCase } from '@/lib/textCase'
 import type { FieldConfig, FormMode } from './types'
@@ -49,13 +50,7 @@ export function DynamicField<TForm extends FieldValues, TItem>({
       break
     case 'password':
       control_ = (
-        <Input
-          {...common}
-          type="password"
-          maxLength={field.maxLength}
-          autoComplete={field.autoComplete ?? 'new-password'}
-          {...register(field.name)}
-        />
+        <PasswordInput {...common} maxLength={field.maxLength} autoComplete={field.autoComplete ?? 'new-password'} {...register(field.name)} />
       )
       break
     case 'number':
