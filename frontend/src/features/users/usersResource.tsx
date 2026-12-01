@@ -166,10 +166,11 @@ export function buildUsersResource({
         maxLength: USERNAME_MAX_LENGTH,
         readOnlyOnEdit: true,
         autoComplete: 'off',
+        keepCase: true,
         hint: 'Con el que inicia sesión. No se puede cambiar después.',
       },
       { name: 'fullName', label: 'Nombre completo', type: 'text', required: true, maxLength: 150, textCase: 'name' },
-      { name: 'email', label: 'Correo electrónico', type: 'text', maxLength: 150, autoComplete: 'off' },
+      { name: 'email', label: 'Correo electrónico', type: 'text', maxLength: 150, autoComplete: 'off', keepCase: true },
       {
         name: 'roleId',
         label: 'Perfil',

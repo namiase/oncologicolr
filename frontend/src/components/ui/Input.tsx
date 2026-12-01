@@ -6,6 +6,18 @@ import { controlClass } from './fieldStyles'
 /** Cajas donde se escribe texto: con maxLength muestran debajo el contador "12 / 150". */
 const TEXT_TYPES = new Set(['text', 'search', 'email', 'tel', 'url', 'password'])
 
+/**
+ * Lo escrito se ve en mayúsculas, que se leen más fácil. Solo cambia cómo se ve: se guarda como se
+ * escribió (la API pone la mayúscula inicial en nombres y textos). Usuario, correo y contraseñas
+ * se ven tal cual, porque ahí importa cómo se escriben; keepCase deja así cualquier otro campo.
+ */
+const UPPERCASE_TYPES = new Set(['text', 'search', 'tel'])
+const KEEP_CASE_AUTOCOMPLETE = /username|email|password|one-time-code|url/
+const UPPERCASE_CLASS = 'uppercase placeholder:normal-case'
+
+const showsUppercase = (type: string | undefined, autoComplete: string | undefined, keepCase: boolean | undefined) =>
+  !keepCase && UPPERCASE_TYPES.has(type ?? 'text') && !KEEP_CASE_AUTOCOMPLETE.test(autoComplete ?? '')
+
 const joinIds = (...ids: (string | undefined)[]) => ids.filter(Boolean).join(' ') || undefined
 
 /**
@@ -35,18 +47,21 @@ interface InputProps extends ComponentProps<'input'> {
   invalid?: boolean
   /** Clases del contenedor del campo y su contador (p. ej. el ancho dentro de una fila). */
   containerClassName?: string
+  /** Se ve como se escribe, sin pasar a mayúsculas (p. ej. usuario o correo). */
+  keepCase?: boolean
 }
 
 /**
  * Caja de texto. Con maxLength (y si se puede escribir en ella) muestra debajo cuántos
  * caracteres lleva y el máximo que admite el campo, igual que las áreas de texto.
  */
-export function Input({ invalid, className, containerClassName, ref, ...props }: InputProps) {
+export function Input({ invalid, className, containerClassName, keepCase, ref, ...props }: InputProps) {
   const max = props.maxLength ?? 0
   const counted = max > 0 && TEXT_TYPES.has(props.type ?? 'text') && !props.readOnly && !props.disabled
   const { elementRef, read, length } = useTextLength<HTMLInputElement>(counted, props.value, ref)
   const maxId = useId()
-  const classes = cn(controlClass(invalid), 'h-11 lg:h-10', className)
+  const uppercase = showsUppercase(props.type, props.autoComplete, keepCase)
+  const classes = cn(controlClass(invalid), 'h-11 lg:h-10', uppercase && UPPERCASE_CLASS, className)
 
   if (!counted) return <input aria-invalid={invalid || undefined} className={classes} {...props} ref={elementRef} />
 
@@ -74,15 +89,17 @@ export function Input({ invalid, className, containerClassName, ref, ...props }:
 
 interface TextareaProps extends ComponentProps<'textarea'> {
   invalid?: boolean
+  /** Se ve como se escribe, sin pasar a mayúsculas. */
+  keepCase?: boolean
 }
 
-/** Área de texto. Con maxLength muestra debajo cuántos caracteres lleva y el máximo. */
-export function Textarea({ invalid, className, ref, ...props }: TextareaProps) {
+/** Área de texto, en mayúsculas. Con maxLength muestra debajo cuántos caracteres lleva y el máximo. */
+export function Textarea({ invalid, className, keepCase, ref, ...props }: TextareaProps) {
   const max = props.maxLength ?? 0
   const counted = max > 0 && !props.readOnly && !props.disabled
   const { elementRef, read, length } = useTextLength<HTMLTextAreaElement>(counted, props.value, ref)
   const maxId = useId()
-  const classes = cn(controlClass(invalid), 'min-h-20 py-2', className)
+  const classes = cn(controlClass(invalid), 'min-h-20 py-2', !keepCase && UPPERCASE_CLASS, className)
 
   if (!counted) return <textarea aria-invalid={invalid || undefined} className={classes} {...props} ref={elementRef} />
 

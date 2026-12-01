@@ -57,6 +57,8 @@ export interface FieldConfig<TForm extends FieldValues, TItem = unknown> {
   /** Visible pero no editable al editar (p. ej. el nombre de usuario). */
   readOnlyOnEdit?: boolean
   autoComplete?: string
+  /** Texto: se ve como se escribe, no en mayúsculas como el resto (p. ej. usuario o correo). */
+  keepCase?: boolean
   /** Texto: al salir del campo, mayúscula al inicio de cada palabra ('name') o en la primera letra ('sentence'). */
   textCase?: TextCase
 }

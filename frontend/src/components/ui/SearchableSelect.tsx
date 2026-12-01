@@ -342,7 +342,8 @@ export function SearchableSelect({
         onKeyDown={onTriggerKeyDown}
         className={cn(controlClass(invalid), 'flex h-11 items-center gap-2 pr-2.5 text-left lg:h-10', className)}
       >
-        <span className={cn('min-w-0 flex-1 truncate', !display && 'font-normal text-slate-500')}>
+        {/* El valor elegido y las opciones, en mayúsculas como las cajas de texto; el "Seleccione…", no. */}
+        <span className={cn('min-w-0 flex-1 truncate', display ? 'uppercase' : 'font-normal text-slate-500')}>
           {display ?? (loading ? 'Cargando…' : placeholder)}
         </span>
         <ChevronDown className={cn('size-4 shrink-0 text-slate-400 transition-transform', open && 'rotate-180')} aria-hidden />
@@ -380,7 +381,7 @@ export function SearchableSelect({
                   maxLength={searchMaxLength}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={onListKeyDown}
-                  className="h-11 w-full rounded-lg border-0 bg-slate-50 lg:h-9 pr-3 pl-8 text-sm text-slate-900 ring-1 ring-control ring-inset placeholder:text-slate-500 focus:ring-2 focus:ring-brand-600 focus:outline-none"
+                  className="h-11 w-full rounded-lg border-0 bg-slate-50 lg:h-9 pr-3 pl-8 text-sm text-slate-900 uppercase ring-1 ring-control ring-inset placeholder:text-slate-500 placeholder:normal-case focus:ring-2 focus:ring-brand-600 focus:outline-none"
                 />
               </div>
               {searchMaxLength !== undefined && <CharCounter id={searchMaxId} length={query.length} max={searchMaxLength} />}
@@ -438,7 +439,9 @@ export function SearchableSelect({
                   )}
                 >
                   {item.kind === 'other' && <Plus className="size-4 shrink-0" aria-hidden />}
-                  <span className="min-w-0 flex-1">{item.kind === 'option' ? item.option.label : item.label}</span>
+                  <span className={cn('min-w-0 flex-1', item.kind === 'option' && 'uppercase')}>
+                    {item.kind === 'option' ? item.option.label : item.label}
+                  </span>
                   {selected && <Check className="size-4 shrink-0 text-brand-700 dark:text-brand-300" aria-hidden />}
                 </li>,
               ]

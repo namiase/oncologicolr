@@ -43,7 +43,9 @@ export function DynamicField<TForm extends FieldValues, TItem>({
   let control_: React.ReactNode
   switch (field.type) {
     case 'textarea':
-      control_ = <Textarea {...common} maxLength={field.maxLength} placeholder={field.placeholder} {...register(field.name)} />
+      control_ = (
+        <Textarea {...common} maxLength={field.maxLength} placeholder={field.placeholder} keepCase={field.keepCase} {...register(field.name)} />
+      )
       break
     case 'password':
       control_ = (
@@ -111,6 +113,7 @@ export function DynamicField<TForm extends FieldValues, TItem>({
           maxLength={field.maxLength}
           placeholder={field.placeholder}
           autoComplete={field.autoComplete}
+          keepCase={field.keepCase}
           readOnly={readOnly}
           className={readOnly ? 'bg-slate-50 text-slate-500' : undefined}
           {...registration}
